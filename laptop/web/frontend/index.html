@@ -18,9 +18,9 @@
       <button class="tab" id="tab-board" data-tab="board">SCOREBOARD</button>
     </nav>
     <div class="chips" id="device-chips" aria-label="Devices">
-      <span class="chip" data-device="wrist-01"><i></i>ESP32 #1</span>
-      <span class="chip" data-device="station-01"><i></i>ESP32 #2</span>
-      <span class="chip" data-device="gateway-01"><i></i>PI 5</span>
+      <span class="chip" data-device="wrist-01"><i></i>ESP WRIST</span>
+      <span class="chip" data-device="finish-01"><i></i>ESP FINISH</span>
+      <span class="chip" data-device="gateway-01"><i></i>PI CAMERA</span>
       <span class="chip" data-device="broker"><i></i>BROKER</span>
     </div>
   </header>
@@ -31,46 +31,56 @@
     <!-- 1) ใส่ชื่อ -->
     <section id="v-setup" class="view" hidden>
       <div class="stepper" data-stepper="1"></div>
-      <div class="setup-grid">
-        <div class="panel setup-main">
-          <div class="title-row"><span data-sprite="runner" data-scale="5"></span><h2 class="title-xl">WHO'S PLAYING?</h2></div>
-          <div class="label">GAME MODE</div>
-          <div class="mode-switch" role="group" aria-label="Game mode">
-            <button data-mode="rlgl">RED LIGHT GREEN LIGHT</button>
-            <button data-mode="sniper">SNIPER</button>
-          </div>
-          <label class="label" for="name">ENTER YOUR NAME</label>
-          <div class="name-input">
-            <input id="name" maxlength="10" autocomplete="off" spellcheck="false" placeholder="NAME">
-          </div>
-          <div class="small muted" id="name-hint">Up to 10 letters or numbers (A-Z 0-9 _ -) · shown on the scoreboard</div>
-          <div class="label" id="recent-label">RECENT PLAYERS</div>
+      <!-- เลือกเกม: กดการ์ดเดียวจบ -->
+      <div class="game-picker" role="radiogroup" aria-label="Game">
+        <button class="game-card" data-mode="rlgl" role="radio">
+          <span class="game-icon"><span class="light on-g tiny"><i class="r"></i><i class="y"></i><i class="g"></i></span></span>
+          <span class="game-text"><b>RED LIGHT<br>GREEN LIGHT</b><i class="game-tag green">1 PLAYER</i></span>
+          <span class="radio" aria-hidden="true"></span>
+        </button>
+        <button class="game-card" data-mode="sniper" role="radio">
+          <span class="game-icon" data-sprite="crosshair" data-scale="7"></span>
+          <span class="game-text"><b>SNIPER</b><i class="game-tag red">2 PLAYERS</i></span>
+          <span class="radio" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div class="panel names-panel">
+        <!-- red light: ผู้เล่นคนเดียว -->
+        <div id="solo-setup" class="name-card yellow">
+          <div class="duel-role"><span data-sprite="runner" data-scale="3"></span><span class="role-tag yellow">PLAYER</span></div>
+          <div class="name-input"><input id="name" maxlength="10" autocomplete="off" spellcheck="false" placeholder="NAME" aria-label="Player name"></div>
           <div class="chip-row" id="recent"></div>
-          <div class="notice" id="welcome" hidden>
-            <div class="label green" id="welcome-title"></div>
-            <div id="welcome-text"></div>
+        </div>
+        <!-- sniper: runner + sniper -->
+        <div id="duel-setup" class="duel-row" hidden>
+          <div class="name-card cyan" data-role="runner">
+            <div class="duel-role"><span data-sprite="runner" data-scale="3"></span><span class="role-tag cyan">RUNNER</span></div>
+            <div class="name-input cyan"><input id="runner-name" data-role="runner" maxlength="10" autocomplete="off" spellcheck="false" placeholder="RUNNER" aria-label="Runner name"></div>
+            <div class="chip-row" data-recent="runner"></div>
           </div>
-          <div class="notice red" id="cancelled" hidden>
-            <div class="label red">ROUND CANCELLED</div>
-            <div id="cancelled-text"></div>
-          </div>
-          <div class="spacer"></div>
-          <div class="actions">
-            <button class="btn primary" id="name-go">NEXT: CALIBRATE ▶</button>
-            <span class="small muted" id="name-status">Press ENTER</span>
-            <button class="link" id="guest">PLAY WITHOUT A NAME</button>
+          <div class="vs-badge">VS</div>
+          <div class="name-card red" data-role="sniper">
+            <div class="duel-role"><span data-sprite="crosshair" data-scale="3"></span><span class="role-tag red">SNIPER</span></div>
+            <div class="name-input red"><input id="sniper-name" data-role="sniper" maxlength="10" autocomplete="off" spellcheck="false" placeholder="SNIPER" aria-label="Sniper name"></div>
+            <div class="chip-row" data-recent="sniper"></div>
           </div>
         </div>
-        <div class="side">
-          <div class="panel how">
-            <h3 class="title-m yellow">HOW TO PLAY</h3>
-            <div id="how"></div>
-          </div>
-          <div class="panel">
-            <div class="panel-head"><span class="label">DEVICE CHECK</span><span class="label" id="device-summary"></span></div>
-            <div class="chips" id="device-chips-2"></div>
-          </div>
+        <div class="notice red" id="cancelled" hidden>
+          <div class="label red">ROUND CANCELLED</div>
+          <div id="cancelled-text"></div>
         </div>
+        <div class="actions">
+          <button class="btn" id="swap-roles" hidden>⇄ SWAP</button>
+          <button class="link" id="guest">PLAY WITHOUT A NAME</button>
+          <span class="setup-msg" id="name-status"></span>
+          <span class="spacer"></span>
+          <button class="btn primary" id="name-go">NEXT: CALIBRATE ▶</button>
+        </div>
+      </div>
+      <div class="panel device-row">
+        <span class="label">DEVICE CHECK</span>
+        <div class="chips" id="device-chips-2"></div>
+        <span class="label" id="device-summary"></span>
       </div>
     </section>
 
@@ -126,7 +136,7 @@
       <div class="ops" data-ops></div>
       <div class="sniper-grid">
         <div class="panel cam-panel">
-          <div class="panel-head"><span class="label">OPERATOR SCOPE · PI 5 CAMERA</span><span class="label red">AIM WITH JOYSTICK</span></div>
+          <div class="panel-head"><span class="label" id="sn-scope-label">OPERATOR SCOPE · PI 5 CAMERA</span><span class="label red">LOCK 0.5 s · PRESS TO FIRE</span></div>
           <div class="scope" data-stream>
             <div class="xh-h"></div><div class="xh-v"></div>
             <div class="hitbox" id="sn-box"><span class="hitbox-label">HIT ZONE</span></div>
@@ -139,19 +149,19 @@
         <div class="side">
           <div class="alert green" id="sn-alert"><h2 id="sn-alert-title">SAFE</h2><div id="sn-alert-text">Keep moving to the button</div></div>
           <div class="panel">
-            <div class="panel-head"><span class="label">LIVES</span><span class="label red" id="sn-hits">0 HITS TAKEN</span></div>
+            <div class="panel-head"><span class="label cyan" id="sn-lives-label">LIVES</span><span class="label red" id="sn-hits">0 HITS TAKEN</span></div>
             <div class="lives" id="sn-lives"></div>
           </div>
           <div class="two">
-            <div class="panel"><div class="label">TIME LEFT</div><div class="stat-big yellow" id="sn-time">--:--</div><div class="small muted" id="sn-limit">limit 30 s</div></div>
-            <div class="panel"><div class="label">DODGES</div><div class="stat-big cyan" id="sn-dodges">-</div><div class="small muted">from wrist IMU</div></div>
+            <div class="panel"><div class="label">TIME LEFT</div><div class="stat-big yellow" id="sn-time">--:--</div><div class="small muted" id="sn-limit">limit 60 s</div></div>
+            <div class="panel"><div class="label">SHOTS</div><div class="stat-big red" id="sn-shots">-</div><div class="small muted" id="sn-shots-sub">hits / shots fired</div></div>
           </div>
           <div class="panel heart-row" data-heart data-compact></div>
         </div>
       </div>
       <div class="panel">
-        <div class="panel-head"><span class="label">DISTANCE TO BUTTON</span><span class="title-l" id="sn-dist">-- m</span></div>
-        <div class="actions"><div class="segbar green tall" id="sn-distbar" style="flex:1"></div><span class="btn danger" style="padding:6px 10px;box-shadow:none">BTN</span></div>
+        <div class="panel-head"><span class="label">RUNNER SURVIVES WHEN THE TIME RUNS OUT</span><span class="label yellow">SNIPER WINS WITH 3 HITS</span></div>
+        <div class="segbar tall" id="sn-timebar"></div>
       </div>
     </section>
 
@@ -186,6 +196,31 @@
         <span class="small muted" id="res-video-status">Waiting for the replay from the Pi…</span>
       </div>
     </section>
+    <!-- 6) ผลรอบ sniper: ใครชนะ -->
+    <section id="v-duel" class="view" hidden>
+      <div class="vs-banner">
+        <div class="vs-players">
+          <div class="vs-side" id="duel-runner"></div>
+          <div class="vs-mid">VS</div>
+          <div class="vs-side right" id="duel-sniper"></div>
+        </div>
+        <div class="vs-reason" id="duel-reason">WAITING FOR THE RESULT…</div>
+      </div>
+      <div class="duel-stats">
+        <div class="panel duel-panel" id="duel-rstats"></div>
+        <div class="panel duel-panel" id="duel-sstats"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><span class="label yellow">SHOT TIMELINE</span><div class="shot-legend" id="duel-legend"></div></div>
+        <div class="shot-track" id="duel-track"></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="duel-again">▶ PLAY AGAIN</button>
+        <button class="btn danger" id="duel-swap">⇄ SWAP ROLES</button>
+        <button class="btn" id="duel-replay" disabled>◉ WATCH REPLAY</button>
+        <span class="small muted" id="duel-status">Waiting for the replay from the Pi…</span>
+      </div>
+    </section>
   </main>
 
   <!-- ===================== SCOREBOARD ===================== -->
@@ -199,7 +234,7 @@
     <section id="b-overview" class="view">
       <div class="panel">
         <div class="panel-head">
-          <div><h3 class="title-m yellow"><span data-sprite="flag" data-scale="2"></span> FASTEST FINISH · TOP 7</h3>
+          <div><h3 class="title-m yellow"><span data-sprite="flag" data-scale="2"></span> <span id="lb-title">FASTEST FINISH · TOP 7</span></h3>
             <div class="small muted" id="lb-hint" style="margin-top:6px">Wins only · time from GREEN to touching the finish sensor</div></div>
           <div class="filters" id="lb-modes">
             <button class="filter active" data-lb="rlgl">RED LIGHT</button>
@@ -207,6 +242,30 @@
           </div>
         </div>
         <div class="board-list" id="lb"></div>
+      </div>
+      <!-- โหมด sniper: สรุป, TOP RUNNERS, TOP SNIPERS, การดวลล่าสุด -->
+      <div class="sniper-board" id="sb" hidden>
+        <div class="sb-left">
+          <div class="cards" id="sb-summary"></div>
+          <div class="sb-boards">
+            <div class="panel sb-list cyan">
+              <div class="sb-head"><span data-sprite="runner" data-scale="3"></span><div><h3 class="title-m cyan">TOP RUNNERS</h3><div class="small muted">Most lives left · then longest survival</div></div></div>
+              <div class="sb-cols runners"><span>#</span><span>PLAYER</span><span>SURVIVED</span><span>LIVES</span></div>
+              <div id="sb-runners"></div>
+            </div>
+            <div class="panel sb-list red">
+              <div class="sb-head"><span data-sprite="crosshair" data-scale="3"></span><div><h3 class="title-m red">TOP SNIPERS</h3><div class="small muted">Accuracy, then fastest K.O.</div></div></div>
+              <div class="sb-cols snipers"><span>#</span><span>PLAYER</span><span>ACC</span><span>K.O.</span><span>RD</span></div>
+              <div id="sb-snipers"></div>
+            </div>
+          </div>
+        </div>
+        <div class="panel sb-duels">
+          <h3 class="title-m yellow">RECENT DUELS</h3>
+          <div class="small muted">Runner vs sniper · who won and how</div>
+          <div id="sb-duels"></div>
+          <div class="shot-legend"><span><i class="red"></i>SNIPER WINS = 3 hits</span><span><i class="cyan"></i>RUNNER WINS = survived until time up</span></div>
+        </div>
       </div>
       <div class="two-cards">
         <div class="link-card" id="last-card">
@@ -217,6 +276,19 @@
           <div><div class="label cyan">ROUND HISTORY</div><h3 id="hist-count">0 rounds played</h3><div class="small muted">Every win, loss, cause and replay</div></div>
           <button class="btn" id="hist-open">OPEN HISTORY ▶</button>
         </div>
+      </div>
+      <div class="panel" id="ai-insights-panel">
+        <div class="panel-head">
+          <div>
+            <h3 class="title-m cyan">AI INSIGHTS</h3>
+            <div class="small muted" id="ai-insights-sub" style="margin-top:6px">Patterns across recent games</div>
+          </div>
+          <div class="filters">
+            <span class="badge-source" id="ai-insights-badge">AUTO SUMMARY</span>
+            <span class="small muted" id="ai-insights-rounds"></span>
+          </div>
+        </div>
+        <div class="insights-grid" id="ai-insights-list"><div class="empty">Loading insights…</div></div>
       </div>
     </section>
 
@@ -248,22 +320,26 @@
       <div class="actions"><h2 class="title-l" id="d-title">ROUND</h2><span class="small muted" id="d-sub"></span></div>
       <div class="detail-grid">
         <div class="panel">
-          <div class="panel-head"><span class="label">REPLAY · WHERE DID YOU MOVE?</span><span class="label">MP4 · H.264</span></div>
+          <div class="panel-head"><span class="label" id="d-replay-label">REPLAY · WHERE DID YOU MOVE?</span><span class="label">MP4 · H.264</span></div>
           <div class="player">
             <video id="d-video" playsinline preload="metadata"></video>
             <div class="empty" id="d-novideo" hidden>No replay for this round (the Pi did not upload a clip).</div>
           </div>
           <div class="actions" style="margin-top:16px">
             <button class="btn" id="d-play">▶ PLAY</button>
+            <button class="btn" id="d-prev" hidden>◀ PREV SHOT</button>
+            <button class="btn" id="d-next" hidden>NEXT SHOT ▶</button>
             <button class="btn danger" id="d-jump">JUMP TO DECISION</button>
             <button class="btn" id="d-slow">SLOW-MO 0.25×</button>
-            <span class="small muted">clip = the whole round + 2 s after the end</span>
+            <span class="small muted" id="d-clip-note">clip = the whole round + 2 s after the end</span>
           </div>
+          <div class="lanes" id="d-lanes" hidden></div>
         </div>
         <div class="panel" style="display:flex;flex-direction:column;gap:14px">
           <h2 class="title-xl" id="d-result">GAME OVER</h2>
           <div id="d-sentence"></div>
           <div class="cause-box" id="d-cause"></div>
+          <div class="shot-list" id="d-shots" hidden></div>
           <div class="mini" id="d-mini"></div>
           <div class="actions"><button class="btn primary" id="d-again">PLAY AGAIN</button><a class="btn" id="d-grafana" target="_blank" rel="noopener">OPEN GRAFANA</a></div>
         </div>

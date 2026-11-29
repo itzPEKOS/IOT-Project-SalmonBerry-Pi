@@ -7,8 +7,10 @@
     python -m engine --sensors camera,imu   บังคับ IMU ด้วย (ค่าเริ่มต้นบังคับแค่กล้อง ตัวอื่นใช้ไม่ได้ก็ยังเล่นต่อ)
     python -m engine --camera-only     ทดสอบกล้อง: ใช้กล้องตัดสินอย่างเดียว ไม่ต้องรอข้อมือ
     python -m engine --auto-lights     ไฟสลับเองตามเวลาสุ่ม (ไม่ต้องกดปุ่มเปลี่ยนไฟ)
+    python -m engine --sniper-limit 90 sniper: เวลาเล่นต่อรอบ (ค่าเริ่มต้น 60 วิ, red light ใช้ --limit 30)
+    python -m engine --auto-fire       sniper: โดนเองทันทีที่ lock ครบ (ค่าเริ่มต้น: lock ครบแล้วกดปุ่ม joystick ยิง)
 
-คำสั่งในหน้าต่างนี้: Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / ระหว่างเล่น: สลับไฟ), a = ยกเลิกรอบ, t = จำลองแตะเส้นชัย, s = ดูสถานะอุปกรณ์, q = ออก
+คำสั่งในหน้าต่างนี้: Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / ระหว่างเล่น: สลับไฟ, sniper: ยิง), f = ยิง (sniper), a = ยกเลิกรอบ, t = จำลองแตะเส้นชัย, s = ดูสถานะอุปกรณ์, q = ออก
 """
 import argparse
 import json
@@ -48,7 +50,11 @@ def parse_args(env):
     p.add_argument("--green", type=float, nargs=2, default=(3.0, 6.0), metavar=("MIN", "MAX"))
     p.add_argument("--red", type=float, nargs=2, default=(3.0, 5.0), metavar=("MIN", "MAX"))
     p.add_argument("--transition", type=float, default=1.5, help="วินาทีที่กล้องหัน (ยังไม่จับ)")
-    p.add_argument("--limit", type=float, default=30.0, help="เวลาเล่นต่อรอบ (วินาที)")
+    p.add_argument("--limit", type=float, default=30.0, help="เวลาเล่นต่อรอบของเกม red light (วินาที)")
+    p.add_argument("--sniper-limit", type=float, default=60.0, help="เวลาเล่นต่อรอบของโหมด sniper (วินาที)")
+    p.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาทีถึงจะ lock ยิงโดนได้")
+    p.add_argument("--auto-fire", action="store_true",
+                   help="sniper: โดนเองเมื่อลำตัวอยู่ในกรอบครบเวลา ไม่ต้องกดปุ่มยิง (แบบเดิม)")
     p.add_argument("--auto-lights", action="store_true",
                    help="เกม 1: ไฟสลับเองตามเวลาสุ่ม (ค่าเริ่มต้น = คนคุมกดปุ่ม joystick / Enter เปลี่ยนไฟ)")
     p.add_argument("--camera-only", action="store_true",
@@ -83,11 +89,13 @@ class Runner:
         self.running = True
         self.last_state = None
         config = Config(calib_s=args.calib, green_s=tuple(args.green), red_s=tuple(args.red),
-                        transition_s=args.transition, limit_s=args.limit, imu_acc_g=args.imu_acc,
+                        transition_s=args.transition, limit_s=args.limit, sniper_limit_s=args.sniper_limit,
+                        lock_limit_s=args.lock_limit, imu_acc_g=args.imu_acc,
                         imu_gyro_dps=args.imu_gyro, intro_s=args.intro, count_s=args.count,
                         sensors=() if args.skip_checks else args.sensors,
                         require=() if args.skip_checks else Config.require,
                         lights="auto" if args.auto_lights else "button",
+                        sniper_fire=not args.auto_fire,
                         judge=("camera",) if args.camera_only else Config.judge)
         self.engine = Engine(config, publish=self.publish)
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"{DEVICE_ID}-{os.getpid()}")
@@ -133,6 +141,10 @@ class Runner:
             self.last_state = body["state"]
             extra = f" ({body['reason']})" if body.get("reason") else ""
             say(f"รอบ {body['round_id']}: {body['state']}{extra}")
+        if topic == STATE and body.get("shots") and body["shots"] != getattr(self, "last_shots", None):
+            self.last_shots = body["shots"]
+            word = "โดน!" if body.get("last_shot") == "hit" else "พลาด"
+            say(f"ยิงนัดที่ {body['shots']}: {word}  ชีวิตเหลือ {body.get('lives')}")
         elif topic == CALIBRATION and body.get("done"):
             checks = "  ".join(f"{name}={body[f'check_{name}']}" for name in SENSORS)
             if body.get("ok"):
@@ -141,13 +153,14 @@ class Runner:
                 say(f"calibrate ไม่ผ่าน (ใช้ไม่ได้: {body['failed']}): {checks}  → แก้แล้วกด Enter เพื่อ calibrate ใหม่")
         elif topic == RESULT:
             details = ", ".join(f"{k}={body[k]}" for k in ("duration_s", "caught_part", "caught_score_ratio",
-                                                          "caught_red_s", "hits", "dodges", "bpm_rest") if k in body)
+                                                          "caught_red_s", "hits", "shots", "misses", "lives_left",
+                                                          "dodges", "bpm_rest") if k in body)
             say(f"ผล: {body['result']} เพราะ {body['reason']}  {details}")
 
     # ---------- คำสั่งจากคีย์บอร์ด ----------
 
     def console(self):
-        commands = {"": "start", "g": "green", "r": "red", "a": "abort", "t": "touch", "s": "status", "q": "quit"}
+        commands = {"": "start", "g": "green", "r": "red", "f": "fire", "a": "abort", "t": "touch", "s": "status", "q": "quit"}
         while self.running:
             try:
                 line = input().strip().lower()
@@ -156,7 +169,7 @@ class Runner:
             if line in commands:
                 self.inbox.put(("command", commands[line], None))
             else:
-                print("Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / สลับไฟ), r = ไฟแดง, g = ไฟเขียว, a = ยกเลิก, t = แตะเส้นชัย, s = สถานะ, q = ออก", flush=True)
+                print("Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / สลับไฟ / sniper: ยิง), r = ไฟแดง, g = ไฟเขียว, f = ยิง, a = ยกเลิก, t = แตะเส้นชัย, s = สถานะ, q = ออก", flush=True)
 
     def _run_command(self, name):
         if name == "quit":
@@ -206,7 +219,7 @@ class Runner:
         self.client.loop_start()
         if console:
             threading.Thread(target=self.console, daemon=True).start()
-            print("Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / สลับไฟ), r = ไฟแดง, g = ไฟเขียว, a = ยกเลิก, t = แตะเส้นชัย, s = สถานะ, q = ออก (หรือ Ctrl+C)", flush=True)
+            print("Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / สลับไฟ / sniper: ยิง), r = ไฟแดง, g = ไฟเขียว, f = ยิง, a = ยกเลิก, t = แตะเส้นชัย, s = สถานะ, q = ออก (หรือ Ctrl+C)", flush=True)
             c = self.engine.c
             mode = []
             if c.lights == "button":
@@ -216,7 +229,7 @@ class Runner:
             if c.judge == ("camera",):
                 mode.append("ตัดสินจากกล้องอย่างเดียว")
             mode.append(f"เช็ก sensor: {', '.join(c.sensors) or 'ไม่เช็ก'}")
-            mode.append(f"เวลาเล่น {c.limit_s:.0f} วิ")
+            mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ (lock {c.lock_limit_s:g} วิ)")
             say(" | ".join(mode))
         try:
             while self.running:

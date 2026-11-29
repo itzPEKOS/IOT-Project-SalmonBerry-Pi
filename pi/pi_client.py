@@ -20,6 +20,11 @@ pi_client.py: งานฝั่ง Pi (gateway) สำหรับโหมด 
     rlgl/gateway/replay  QoS 1  ส่งคลิปของรอบสำเร็จแล้ว: round_id, video_url, moved_at (วินาทีในคลิปที่กล้องจับได้ว่าขยับ, null = ไม่ได้แพ้เพราะกล้อง),
                                 ended_at (วินาทีในคลิปที่เกมจบ), duration, result, reason, part, joint, motion_score,
                                 clip_started_at / moved_ts (epoch ms)  → หน้าเว็บตั้ง video.currentTime = moved_at ได้เลย
+    rlgl/sniper/aim      QoS 0  โหมด Sniper (state SNIPER) ~10 ครั้ง/วินาที: in_box (1/0), lock_s, lock_limit_s, offset_px, part,
+                                player_seen, x, y (จุดกลางลำตัว 0-1), box_w, box_h, locked (1 = lock ครบเวลา พร้อมยิง)
+                                กรอบ hit box อยู่กลางภาพ กว้าง 22% สูง 34% (เท่ากับที่หน้าเว็บวาด)
+                                ยิง: คนคุมกดปุ่ม joystick → game engine ดูข้อความนี้ล่าสุด lock ครบ = โดน ไม่ครบ = พลาด
+                                (engine --auto-fire = โดนเองเมื่อ lock ครบ) โดนแล้วต้องหลุดกรอบก่อนถึงโดนนัดถัดไป
     rlgl/status/<device_id>  QoS 1 retain  status = online / offline (offline ส่งโดย broker อัตโนมัติถ้าหลุด = LWT)
 รับ:
     rlgl/game/state      {"state": "CALIBRATE" | "GREEN_LIGHT" | "TRANSITION" | "RED_LIGHT" | "WIN" | "GAME_OVER" | "IDLE", "round_id": "r012"}
@@ -65,7 +70,7 @@ except ImportError:
     mqtt = None
 
 STATE_COLOR = {"GREEN_LIGHT": (0, 200, 0), "TRANSITION": (0, 200, 255), "RED_LIGHT": (0, 0, 255),
-               "CALIBRATE": (255, 160, 0), "GAME_OVER": (0, 0, 255), "WIN": (0, 200, 0)}
+               "CALIBRATE": (255, 160, 0), "GAME_OVER": (0, 0, 255), "WIN": (0, 200, 0), "SNIPER": (60, 60, 220)}
 
 
 # ---------------------------------------------------------------- camera
@@ -216,6 +221,96 @@ class Link:
             self.cli.disconnect()
 
 
+class SniperAim:
+    """โหมด Sniper: คนคุม joystick หันกล้องเล็งผู้เล่น ถ้าจุดกลางลำตัวอยู่ใน hit box กลางภาพต่อเนื่องครบ limit วินาที = lock
+    (พร้อมยิง) แล้วคนคุมกดปุ่มยิง game engine เป็นคนตัดสินว่าโดนไหม Pi แค่รายงาน
+    hit box กว้าง box_w สูง box_h ของภาพ (ค่าเริ่มต้นเท่ากับกรอบ HIT ZONE ที่หน้าเว็บวาด: 22% x 34%)
+    หลุดกรอบหรือมองไม่เห็นตัวสั้นๆ ไม่เกิน grace วินาที ไม่รีเซ็ตเวลา (กันโมเดลพลาดบางเฟรม) แต่เวลาก็ไม่เดินต่อ"""
+    TORSO = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder", "l_hip", "r_hip")]
+    HEAD = [JOINTS.index(n) for n in ("nose", "l_eye", "r_eye", "l_ear", "r_ear")]
+
+    def __init__(self, box_w=0.22, box_h=0.34, limit=0.5, grace=0.25, rate_hz=10.0, min_conf=0.5):
+        self.box_w, self.box_h, self.limit, self.grace = box_w, box_h, limit, grace
+        self.period, self.min_conf = 1.0 / rate_hz, min_conf
+        self.reset()
+
+    def reset(self):
+        self.lock_t0 = self.last_in = None
+        self.lock_s, self.in_box, self.locked, self.hits = 0.0, False, False, 0  # hits = ค่าจาก game engine
+        self.point = self.part = None
+        self.offset_px = None
+        self.shots = 0
+        self.next_pub = 0.0
+        self.last = None
+
+    def body_point(self, cur):
+        """จุดเล็ง: กลางลำตัว (ไหล่ + สะโพกที่เห็น) ถ้าไม่เห็นลำตัวใช้หัว คืน (x, y, part) หน่วยพิกเซล"""
+        if cur is None:
+            return None
+        xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
+        for idx, part in ((self.TORSO, "torso"), (self.HEAD, "head")):
+            ok = [j for j in idx if conf[j] >= self.min_conf]
+            if len(ok) >= (2 if part == "torso" else 1):
+                x, y = xy[ok].mean(axis=0)
+                return float(x), float(y), part
+        return None
+
+    def update(self, t, cur, shape):
+        """เรียกทุกเฟรมตอน SNIPER คืน (ข้อความที่ควรส่งตอนนี้ หรือ None, เพิ่ง lock ครบไหม)"""
+        h, w = shape[:2]
+        p = self.body_point(cur)
+        was_in = self.in_box
+        if p is None:
+            self.point = self.part = self.offset_px = None
+            inside = False
+        else:
+            x, y, part = p
+            self.point, self.part = (x, y), part
+            self.offset_px = float(np.hypot(x - w / 2, y - h / 2))
+            inside = abs(x - w / 2) <= self.box_w * w / 2 and abs(y - h / 2) <= self.box_h * h / 2
+        if inside:
+            if self.lock_t0 is None:
+                self.lock_t0 = t
+            self.last_in = t
+            self.lock_s = t - self.lock_t0
+        elif self.lock_t0 is not None and t - self.last_in > self.grace:
+            self.lock_t0, self.lock_s = None, 0.0   # หลุดกรอบจริง → เริ่มนับใหม่ และพร้อมโดนยิงครั้งถัดไป
+            self.locked = False
+        self.in_box = inside
+        just_hit = False  # = เพิ่ง lock ครบ (พร้อมยิง)
+        if self.lock_s >= self.limit and not self.locked:
+            self.locked, just_hit = True, True
+        msg = {"in_box": int(inside), "lock_s": round(self.lock_s, 2), "lock_limit_s": self.limit,
+               "offset_px": None if self.offset_px is None else round(self.offset_px),
+               "part": self.part, "player_seen": int(p is not None), "locked": int(self.locked),
+               "x": None if p is None else round(p[0] / w, 3), "y": None if p is None else round(p[1] / h, 3),
+               "box_w": self.box_w, "box_h": self.box_h}
+        self.last = msg
+        if t >= self.next_pub or inside != was_in or just_hit:  # ส่งตามรอบ + ทันทีที่เข้า/ออกกรอบหรือครบเวลา
+            self.next_pub = t + self.period
+            return msg, just_hit
+        return None, just_hit
+
+    def draw(self, img, show_box=True):
+        """วาดจุดเล็งบนภาพ (และ hit box + แถบ lock ถ้า show_box) ใช้กับคลิปที่อัด"""
+        h, w = img.shape[:2]
+        color = (0, 0, 255) if self.locked else (0, 200, 255) if self.in_box else (0, 200, 0)
+        if show_box:
+            bw, bh = int(self.box_w * w / 2), int(self.box_h * h / 2)
+            cv2.rectangle(img, (w // 2 - bw, h // 2 - bh), (w // 2 + bw, h // 2 + bh), color, 2)
+            cv2.line(img, (w // 2, 36), (w // 2, h), (0, 0, 255), 1)
+            cv2.line(img, (0, h // 2), (w, h // 2), (0, 0, 255), 1)
+            frac = min(1.0, self.lock_s / self.limit)
+            cv2.rectangle(img, (10, h - 30), (10 + int((w - 20) * frac), h - 14), color, -1)
+            cv2.rectangle(img, (10, h - 30), (w - 10, h - 14), (255, 255, 255), 1)
+            put(img, f"{'LOCKED - FIRE!' if self.locked else 'LOCK'} {self.lock_s:.1f}/{self.limit:.1f}s  HITS {self.hits}",
+                h - 38, (255, 255, 255), 0.55)
+        if self.point is not None:
+            cx, cy = map(int, self.point)
+            cv2.circle(img, (cx, cy), 9, color, 3)
+            cv2.circle(img, (cx, cy), 2, color, -1)
+
+
 class SimGame:
     """--sim: เป็น Game Engine จำลองในเครื่อง (ไม่มี broker)
     CALIBRATE → (เขียว → เหลือง → แดง) วนไป  ขยับตอนไฟแดง = GAME_OVER, รอดไฟแดงครบ win_after ครั้ง = WIN
@@ -223,8 +318,10 @@ class SimGame:
     DUR = {"GREEN_LIGHT": 4.0, "TRANSITION": 1.5, "RED_LIGHT": 4.0}
     NEXT = {"CALIBRATE": "GREEN_LIGHT", "GREEN_LIGHT": "TRANSITION", "TRANSITION": "RED_LIGHT"}
 
-    def __init__(self, calib, win_after=3, over=4.0):
+    def __init__(self, calib, win_after=3, over=4.0, mode="rlgl", sniper_s=60.0, lives=3):
         self.calib, self.win_after, self.over = calib, win_after, over
+        self.mode, self.sniper_s, self.max_lives = mode, sniper_s, lives
+        self.lives = lives
         self.state, self.t_end, self.n, self.survived = None, 0.0, 1, 0
         self.stamp = time.strftime("%H%M%S")
         self.changed, self.result = False, None
@@ -237,6 +334,15 @@ class SimGame:
             self.result = {"result": "GAME_OVER", "cause": "camera", **info}
             self._set("GAME_OVER", self.over)
 
+    def hit(self):
+        """sniper: Pi บอกว่าโดนยิง (เหมือน game engine นับจาก lock_s)"""
+        if self.state == "SNIPER" and self.lives > 0:
+            self.lives -= 1
+            print(f"  [sim] HIT! เหลือ {self.lives} ชีวิต")
+            if self.lives <= 0:
+                self.result = {"result": "GAME_OVER", "cause": "hits", "reason": "hits"}
+                self._set("GAME_OVER", self.over)
+
     def take_result(self):
         r, self.result = self.result, None
         return r
@@ -246,7 +352,13 @@ class SimGame:
         if self.state is None:
             self._set("CALIBRATE", self.calib)
         elif now >= self.t_end:
-            if self.state in self.NEXT:
+            if self.mode == "sniper" and self.state == "CALIBRATE":
+                self.lives = self.max_lives
+                self._set("SNIPER", self.sniper_s)
+            elif self.state == "SNIPER":
+                self.result = {"result": "WIN", "cause": "survived", "reason": "survived"}  # runner รอดครบเวลา
+                self._set("WIN", self.over)
+            elif self.state in self.NEXT:
                 nxt = self.NEXT[self.state]
                 self._set(nxt, self.DUR[nxt])
             elif self.state == "RED_LIGHT":
@@ -257,12 +369,15 @@ class SimGame:
                 else:
                     self._set("GREEN_LIGHT", self.DUR["GREEN_LIGHT"])
             else:  # GAME_OVER / WIN → เกมใหม่
-                self.n, self.survived = self.n + 1, 0
-                self._set("GREEN_LIGHT", self.DUR["GREEN_LIGHT"])
+                self.n, self.survived, self.lives = self.n + 1, 0, self.max_lives
+                if self.mode == "sniper":
+                    self._set("SNIPER", self.sniper_s)
+                else:
+                    self._set("GREEN_LIGHT", self.DUR["GREEN_LIGHT"])
         if not self.changed:
             return None
         self.changed = False
-        return {"state": self.state, "round_id": f"sim{self.stamp}_{self.n}"}
+        return {"state": self.state, "round_id": f"sim{self.stamp}_{self.n}", "mode": self.mode, "lives": self.lives}
 
 
 # ---------------------------------------------------------------- replay
@@ -434,6 +549,7 @@ class RoundTake:
         self.rec, self.t0, self.round_id = rec, t0, round_id
         self.q = queue.Queue(maxsize=60)
         self.frames, self.event, self.end, self.stop_at = [], None, None, None
+        self.hits = []  # sniper: เวลาที่โดนยิงแต่ละครั้ง
         self.dropped = 0
         self.base = os.path.join(rec.dir, f"{round_id}_{time.strftime('%Y%m%d_%H%M%S')}")
         self.th = threading.Thread(target=self._writer, daemon=True)
@@ -498,6 +614,11 @@ class RoundRecorder:
         if self.take and self.take.event is None:
             self.take.event = {"t": t, **info}
 
+    def hit(self, t, info):
+        """sniper: โดนยิง 1 ครั้ง (จุดที่หน้าเว็บควรกระโดดไปคือครั้งสุดท้าย)"""
+        if self.take:
+            self.take.hits.append({"t": t, **info})
+
     def finish(self, t, info, post=None):
         if self.take and self.take.end is None:
             self.take.end = {"t": t, **info}
@@ -537,6 +658,8 @@ class RoundRecorder:
         fps = self.fps
         dur = tk.n_written / fps
         end, ev = tk.end or {}, tk.event or {}
+        if tk.hits and not ev:  # sniper: ใช้ครั้งที่โดนยิงล่าสุดเป็นจุดที่แพ้
+            ev = tk.hits[-1]
         mark = ev.get("t", end.get("t"))
         res = {k: v for k, v in end.items() if k != "t"}
         meta = {"kind": "full_round", "round_id": tk.round_id, "result": res.get("result"), "cause": res.get("cause"),
@@ -547,6 +670,7 @@ class RoundRecorder:
                 "moved_ts": None if "t" not in ev else epoch_ms(ev["t"]),
                 "ended_at": None if end.get("t") is None else round(min(end["t"] - tk.t0, dur), 3),
                 "clip_started_at": epoch_ms(tk.t0),
+                "hits_at": [round(min(hh["t"] - tk.t0, dur), 3) for hh in tk.hits],
                 "duration": round(dur, 3), "fps": fps, "video": os.path.basename(tk.video), "codec": tk.codec,
                 "dropped_frames": tk.dropped, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "frames": [f for f in tk.frames if f["t"] <= dur]}
@@ -649,6 +773,9 @@ class ReplayRecorder:
     def moved(self, t, info):
         self.mark(t, safe_round_id(info.pop("round_id", None)), {"result": "GAME_OVER", "cause": "camera", **info})
 
+    def hit(self, t, info):
+        pass
+
     def finish(self, t, info, post=None):
         if info.get("result") in ("GAME_OVER", "WIN"):
             self.mark(t, safe_round_id(info.pop("round_id", None)), info)
@@ -711,7 +838,8 @@ class App:
 
     def run(self):
         a = self.args
-        link = SimGame(a.calib, a.sim_win) if a.sim else Link(a)
+        link = SimGame(a.calib, a.sim_win, mode=a.sim_mode) if a.sim else Link(a)
+        aim = SniperAim(box_w=a.box_w, box_h=a.box_h, limit=a.lock_limit)
         mq = None if a.sim else link
         det = MotionDetector(DetectorConfig(k_sigma=a.k))
         up = Uploader(a, mq)
@@ -745,6 +873,19 @@ class App:
 
                 # ----- game state from engine (or --sim)
                 msg = link.take_state()
+                if msg and state == "SNIPER" and msg.get("state") in ("SNIPER", "GAME_OVER", "WIN"):
+                    # game engine เป็นคนตัดสินว่ายิงโดน: ดูจำนวน hits / shots ใน state
+                    hits, shots = msg.get("hits"), msg.get("shots")
+                    if isinstance(hits, int) and hits > aim.hits:
+                        for _ in range(hits - aim.hits):
+                            print(f"  >>> HIT! โดนยิง (ครั้งที่ {hits}) ชีวิตเหลือ {msg.get('lives')}")
+                            if rec is not None:
+                                rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
+                        aim.hits = hits
+                    elif isinstance(shots, int) and shots > aim.shots and msg.get("last_shot") == "miss":
+                        print(f"  ... ยิงพลาด (นัดที่ {shots})")
+                    if isinstance(shots, int):
+                        aim.shots = shots
                 if msg and msg.get("state") and msg["state"] != state:
                     new = msg["state"]
                     rid = msg.get("round_id", rid)
@@ -764,10 +905,12 @@ class App:
                         caught = None
                     if new in ("GREEN_LIGHT", "CALIBRATE", "IDLE"):
                         caught = None
+                    if new == "SNIPER" or state == "SNIPER":
+                        aim.reset()
                     print(f"state: {state} → {new}  (round {rid})")
                     state = new
                     if rec is not None:
-                        if new in ("CALIBRATE", "GREEN_LIGHT", "TRANSITION", "RED_LIGHT"):
+                        if new in ("CALIBRATE", "GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER"):
                             rec.start(now, rid)  # เริ่มอัดตอนเกมเริ่ม (ถ้าอัดรอบนี้อยู่แล้วไม่ทำอะไร)
                         elif new in ("GAME_OVER", "WIN"):
                             res = link.take_result() or msg
@@ -799,6 +942,18 @@ class App:
                     mq.publish("rlgl/gateway/vision", {"event": "heartbeat", "state": state, "player_seen": int(cur is not None),
                                                        "visible_joints": visible, "calib_frames": calib_frames,
                                                        "fps": round(fps, 1), "inference_ms": round(infer_ms, 1)}, qos=0)
+                if state == "SNIPER":
+                    aim_msg, just_hit = aim.update(now, cur, frame.shape)
+                    if aim_msg is not None and mq:
+                        mq.publish("rlgl/sniper/aim", aim_msg, qos=0)
+                    if just_hit:
+                        print(f"  LOCKED: {aim.part} อยู่ในกรอบครบ {aim.limit:.1f} s → กดปุ่มยิงได้")
+                        if a.sim:  # --sim ไม่มีคนคุม: ยิงให้เองทันทีที่ lock ครบ
+                            aim.hits += 1
+                            print(f"  >>> HIT! (sim ยิงเอง) ครั้งที่ {aim.hits}")
+                            if rec is not None:
+                                rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
+                            link.hit()
                 if r.triggered:
                     caught = {"part": r.part, "joint": r.joint, "score": r.score}
                     if rec is not None:
@@ -810,13 +965,28 @@ class App:
                 # ----- video
                 vis = frame.copy()
                 draw_mp_all(vis, pose.all_points)
-                draw_overlay(vis, state, det, r, cur, caught, fps, infer_ms, bool(mq and mq.connected) or a.sim)
+                connected = bool(mq and mq.connected) or a.sim
+                if state == "SNIPER":
+                    # คลิปที่อัด: แถบสถานะ + hit box + แถบ lock ครบ
+                    # ภาพสด: แค่โครงร่างกับจุดเล็ง เพราะหน้าเว็บวาด crosshair, HIT ZONE และป้ายสถานะทับเองอยู่แล้ว
+                    rec_img = vis.copy()
+                    draw_overlay(rec_img, state, det, r, cur, caught, fps, infer_ms, connected)
+                    aim.draw(rec_img, show_box=True)
+                    if a.stream_box:
+                        draw_overlay(vis, state, det, r, cur, caught, fps, infer_ms, connected)
+                    aim.draw(vis, show_box=a.stream_box)
+                else:
+                    draw_overlay(vis, state, det, r, cur, caught, fps, infer_ms, connected)
+                    rec_img = vis
                 if r.triggered:
                     cv2.imwrite(os.path.join("captures", f"moved_r{rid}_{int(time.time())}.jpg"), vis)
                 ok, buf = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, a.quality])
                 if rec is not None:
-                    rec.add(now, vis, {"state": state, "score": None if r.score is None else round(r.score, 3),
-                                       "part": r.part, "joint": r.joint, "moved": r.moved})
+                    fmeta = {"state": state, "score": None if r.score is None else round(r.score, 3),
+                             "part": r.part, "joint": r.joint, "moved": r.moved}
+                    if state == "SNIPER" and aim.last:
+                        fmeta.update(in_box=aim.last["in_box"], lock_s=aim.last["lock_s"], part=aim.last["part"])
+                    rec.add(now, rec_img, fmeta)
                     rec.poll(now)
                 with self.lock:
                     if ok:
@@ -825,6 +995,7 @@ class App:
                                    "visible_joints": visible, "calib_frames": calib_frames, "fps": round(fps, 1), "infer_ms": round(infer_ms, 1),
                                    "mqtt": bool(mq and mq.connected), "sim": a.sim, "detector": r.to_dict(),
                                    "caught": caught, "recording": bool(rec and rec.active),
+                                   "aim": aim.last if state == "SNIPER" else None,
                                    "last_clip": up.last, "clips_waiting": up.pending}
                     self.cond.notify_all()
         finally:
@@ -921,6 +1092,11 @@ def main():
     ap.add_argument("--http-port", type=int, default=8000)
     ap.add_argument("--quality", type=int, default=70)
     ap.add_argument("--sim", action="store_true", help="สลับไฟเองในเครื่อง ไม่ใช้ MQTT")
+    ap.add_argument("--sim-mode", choices=["rlgl", "sniper"], default="rlgl", help="(--sim) เกมไหน")
+    ap.add_argument("--box-w", type=float, default=0.22, help="sniper: ความกว้าง hit box (สัดส่วนของภาพ ต้องตรงกับหน้าเว็บ)")
+    ap.add_argument("--box-h", type=float, default=0.34, help="sniper: ความสูง hit box (สัดส่วนของภาพ)")
+    ap.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาที = lock (ยิงโดนได้)")
+    ap.add_argument("--stream-box", action="store_true", help="sniper: วาดแถบสถานะ + hit box ลงภาพสดด้วย (ปกติหน้าเว็บวาดเอง)")
     ap.add_argument("--calib", type=float, default=5.0, help="(--sim) วินาทีที่ให้ยืนนิ่งตอนเริ่ม")
     ap.add_argument("--backend", default=os.environ.get("RLGL_BACKEND"),
                     help="backend ของเว็บ เช่น http://172.20.10.3:8000 (ส่งคลิปไปที่ /clips)")

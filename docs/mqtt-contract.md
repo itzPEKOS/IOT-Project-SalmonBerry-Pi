@@ -53,20 +53,26 @@ backend ตั้ง LWT ให้ `backend-01` เท่านั้น game en
 | `rlgl/game/result` | `bpm_rest` | ชีพจรขณะพักจากช่วง calibrate |
 | `rlgl/game/calibration` (game ส่ง) | `round_id`, `progress` (0-1), `player_detected` (1/0), `camera_baseline_s`, `imu_baseline_s`, `baseline_s`, `done` (1/0), `required` (sensor ที่บังคับ คั่นด้วย `,`), `check_imu`, `check_heart`, `check_camera`, `check_distance`, `check_touch`, `check_station` (`ok` / `wait` / `fail` / `off`) และเมื่อ `done` = 1 มี `ok` (1/0), `failed` | ส่งระหว่าง `CALIBRATE` 2 ครั้ง/วินาที และครั้งสุดท้ายตอนเช็กเสร็จ ใช้ทำหน้า calibrate |
 
-## โหมด Sniper (ข้อเสนอ: คนทำ Pi ยังไม่ได้ตกลง)
+## โหมด Sniper
 
-คนคุม joystick เล็งกล้อง pan-tilt ถ้าลำตัวผู้เล่นอยู่ในกรอบกลางภาพครบ 1 วินาที = โดนยิง 1 ครั้ง ผู้เล่นมี 3 ชีวิตและ 60 วินาทีเพื่อไปแตะปุ่ม (metal touch) ชนะเมื่อแตะปุ่ม คนคุมชนะเมื่อยิงครบ 3 ครั้งหรือหมดเวลา
+คนคุม joystick เล็งกล้อง pan-tilt ถ้าลำตัวผู้เล่นอยู่ในกรอบกลางภาพครบ **0.5 วินาที** = **LOCK** (engine `--lock-limit` เป็นคนตัดสิน ไม่ใช้ `lock_limit_s` ที่ Pi ส่งมา) แล้วคนคุม**กดปุ่ม joystick ยิง** (lock ครบตอนกด = โดน 1 ครั้ง, ยังไม่ครบ = พลาด, ยิงได้ทุก 0.5 วินาที, โดนแล้วผู้เล่นต้องหลุดกรอบก่อนจึงโดนนัดถัดไป; engine `--auto-fire` = โดนเองเมื่อ lock ครบแบบเดิม) ผู้เล่นมี 3 ชีวิตและ **60 วินาที** (engine `--sniper-limit`) **ไม่มีการแตะปุ่ม/เส้นชัย**: sniper ยิงโดนครบ 3 ครั้ง = sniper ชนะ (`GAME_OVER`, `hits`), รอดจนหมดเวลา = runner ชนะ (`WIN`, `survived`) ข้อความ `rlgl/gateway/finish` ระหว่าง `SNIPER` ไม่มีผล
+
+เล่นสองคน: **runner** (คนวิ่ง) กับ **sniper** (คนคุม joystick) หน้าเว็บใส่ชื่อทั้งคู่และสลับบทบาทได้ (backend เก็บใน SQLite: `player_id` = runner, `sniper_id` = sniper) ไม่ต้องส่งชื่อทาง MQTT
 
 | Topic | ผู้ส่ง | QoS / retain | field |
 |---|---|---|---|
 | `rlgl/game/mode` | backend | 1 / retain | `mode` = `rlgl` หรือ `sniper` (เลือกจากหน้าเว็บ) game engine อ่านค่านี้ก่อนเริ่มรอบ |
-| `rlgl/game/state` | game | 1 / retain | เพิ่ม `mode` ทุกโหมด, state ระหว่างเล่น sniper คือ `SNIPER` และเพิ่ม `lives`, `hits`, `dodges` (ส่งทันทีเมื่อโดนยิง) |
-| `rlgl/sniper/aim` | vision | 0 | `round_id`, `in_box` (1/0), `lock_s`, `lock_limit_s` (1.0), `offset_px`, `part` ส่งประมาณ 5-10 ครั้ง/วินาที |
-| `rlgl/game/result` | game | 1 | เพิ่ม `mode`, `hits`, `dodges`; `reason` = `touch` (ชนะ), `hits` หรือ `timeout` (แพ้) |
+| `rlgl/game/state` | game | 1 / retain | เพิ่ม `mode` ทุกโหมด, state ระหว่างเล่น sniper คือ `SNIPER` และเพิ่ม `lives`, `hits`, `dodges`, `shots` (ยิงไปกี่นัด), `misses`, `last_shot` (`hit` / `miss`), `last_shot_t` (วินาทีจากเริ่มเล่น), `lock_limit_s` (0.5), `fire_cooldown_s` (0.5) ส่งทันทีเมื่อยิง ทุกโหมดมี `limit_s` (เวลาเต็มของรอบ: red light 30, sniper 60) |
+| `rlgl/station/button` / `rlgl/cmd/game` | ESP / backend | 1 | ระหว่าง `SNIPER` ปุ่ม joystick = ยิง (`rlgl/cmd/game` `{"cmd": "fire"}` ก็ได้, บน engine กด `f`) |
+| `rlgl/sniper/aim` | vision (`pi/pi_client.py`) | 0 | `round_id`, `in_box` (1/0), `lock_s` (นับต่อเนื่องระหว่างอยู่ในกรอบ), `lock_limit_s` (ค่าของ Pi `--lock-limit` ค่าเริ่มต้น 0.5 ใช้วาดคลิปเท่านั้น), `offset_px`, `part` (`torso` หรือ `head`) ส่ง 10 ครั้ง/วินาทีระหว่าง `SNIPER` และส่งทันทีเมื่อเข้า/ออกกรอบ เพิ่ม `player_seen` (1/0), `locked` (1 = ครบเวลาแล้ว), `x`, `y` (จุดเล็งในภาพ 0-1), `box_w`, `box_h` (ขนาด hit box เป็นสัดส่วนของภาพ ค่าเริ่มต้น 0.22 × 0.34) **ไม่ส่ง `event: hit`** เพื่อไม่ให้ engine นับซ้ำ |
+| `rlgl/game/result` | game | 1 | เพิ่ม `mode`, `hits`, `dodges`, `shots`, `misses`, `lives_left`, `limit_s`, `shot_log`; `reason` = `survived` (runner รอดจนหมดเวลา), `hits` (sniper ยิงครบ) · รอบเก่าอาจมี `touch` / `timeout` |
 
-- state ของ sniper: `IDLE` → `CALIBRATE` → `SNIPER` → `WIN` / `GAME_OVER`
+- state ของ sniper: `IDLE` → `CALIBRATE` → `SNIPER` → `WIN` / `GAME_OVER` (`WIN` = runner รอดจนหมดเวลา, `GAME_OVER` = sniper ยิงครบ 3 ครั้ง)
+- `shot_log` = ทุกนัดที่ยิงในรอบ เรียงตามเวลา เช่น `[{"n": 1, "t": 3.0, "hit": 0, "lock_s": 0.4}, {"n": 2, "t": 6.2, "hit": 1, "lock_s": 1.1}]` (`t` = วินาทีนับจากเริ่ม `SNIPER`, `lock_s` = ล็อกอยู่นานเท่าไรตอนกดยิง, ข้อมูลเล็งเก่าเกิน 0.5 วินาที = `0`) หน้า replay ใช้วาดว่าโดนยิงตอนไหน backend รับไม่เกิน 200 นัด และ Telegraf ไม่เก็บ field นี้ลง InfluxDB
 - `dodges` = จำนวนครั้งที่ข้อมือขยับเร็ว (นับจาก IMU บน game engine)
-- **ภาพสด:** Pi เปิด HTTP ส่ง MJPEG (เช่น `http://<IP ของ Pi>:8080/stream.mjpg`) ให้หน้าเว็บดึงเอง ไม่ผ่าน MQTT ควรวาดโครงร่างลงภาพบน Pi ก่อนส่ง ตั้งที่อยู่ที่ backend ด้วย `RLGL_STREAM_URL`
+- **ภาพสด:** `pi_client.py` เปิด MJPEG ที่ `http://<IP ของ Pi>:8000/stream` ตั้งที่ backend ด้วย `RLGL_STREAM_URL=http://<IP ของ Pi>:8000/stream` ระหว่าง `SNIPER` ภาพสดมีแค่โครงร่างกับวงกลมจุดเล็ง (หน้าเว็บวาด crosshair / HIT ZONE เอง และปรับขนาดกรอบตามภาพที่แสดงจริง) ส่วนคลิปที่อัดมี hit box และแถบ lock วาดลงภาพ
+- **วิธีตัดสิน (Pi):** จุดเล็ง = กลางไหล่และสะโพกที่เห็น (ไม่เห็นลำตัวใช้หัว) ถ้าอยู่ใน hit box กลางภาพต่อเนื่องครบ `lock_limit_s` = `lock_s` ถึงเกณฑ์ (engine นับ 1 hit) หลุดกรอบหรือโมเดลพลาดไม่เกิน 0.25 วินาทีไม่รีเซ็ต ต้องออกนอกกรอบนานกว่านั้นจึงเริ่มนับใหม่ ปรับได้ด้วย `--box-w`, `--box-h`, `--lock-limit`
+- **คลิป:** อัดทั้งรอบ `SNIPER` เหมือนเกม 1 ใน `.json` มี `hits_at` (วินาทีในคลิปที่โดนยิงแต่ละครั้ง) และ `moved_at` ของ `rlgl/gateway/replay` = ครั้งที่โดนยิงล่าสุด
 - ถ้า game engine ยังไม่ส่ง `mode` backend จะบันทึกรอบตามโหมดที่เลือกบนหน้าเว็บ
 
 `round_id` ต้องไม่ซ้ำแม้ game engine ปิดเปิดใหม่ เพราะ backend เก็บผลของแต่ละ `round_id` ถาวรและรับเฉพาะผลแรก (เช่น ใส่วันเวลาใน `round_id`)

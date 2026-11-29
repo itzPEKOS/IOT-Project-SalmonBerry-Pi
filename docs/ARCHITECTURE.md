@@ -132,7 +132,7 @@ ESP1, ESP2, Pi ──► Mosquitto บนโน้ตบุ๊ก ──► Game
 | :--- | :--- |
 | 1–5 Sensor / Actuator | ✅ ⚠️ ข้อ 1: ถ้าอาจารย์ไม่นับกล้องและ joystick จะเหลือ 4 ชนิด ควรพิจารณาเพิ่ม sensor ราคาถูกอีกตัว |
 | 6, 7.1, 8 | ✅ |
-| 7.2 AI service | ✅ ในแผน (ยังต้องเขียนส่วนเรียก Gemini) ทางเลือกเพิ่ม: ส่งภาพเฟรมที่แพ้ให้ Gemini Vision อธิบาย |
+| 7.2 AI service | ✅ **เสร็จแล้ว** — `GET /api/insights` ใน `laptop/web/backend/app.py` เรียก `InsightsService` ใน `insights.py` ซึ่งคำนวณ 5 ค่าสถิติด้วย Python ล้วน (`compute_facts`) แล้วให้ Gemini เรียบเรียงเป็นประโยค; fallback ไปใช้ template สำเร็จรูปอัตโนมัติถ้าไม่มี key, timeout, หรือคำตอบไม่ผ่าน validation ตัวเลขทุกตัวคำนวณโดย Python ไม่ใช่ Gemini, ชื่อผู้เล่นถูกเปลี่ยนเป็น P1 ก่อนส่ง, key ส่งทาง header เท่านั้น; cache ในหน่วยความจำ 60s cooldown หลังล้มเหลว; หน้า scoreboard แสดง panel "AI INSIGHTS" พร้อมป้าย GEMINI / AUTO SUMMARY |
 | 9.1 FPS + accuracy | ❌ ต้องเก็บชุดทดสอบ เช่น ไฟแดง 40 รอบ (นิ่ง 20 / ขยับ 20) |
 | 9.2 เคสถูก / พลาด | ❌ เซฟภาพด้วยปุ่ม `s` |
 | 10 MQTT ≥ 3 topics + อธิบาย (3 คะแนน) | ⚠️ ยังไม่ได้ทำตาราง topic |

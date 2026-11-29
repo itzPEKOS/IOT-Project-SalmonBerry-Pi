@@ -28,7 +28,7 @@ import paho.mqtt.client as mqtt
 DEVICES = ["wrist-01", "station-01", "gateway-01"]
 SCENARIOS = {"rlgl": ["win", "camera", "imu", "timeout"], "sniper": ["win", "hits", "timeout"]}
 BODY_PARTS = ["head", "left_arm", "right_arm", "torso", "left_leg", "right_leg"]
-SNIPER_LIVES, LOCK_LIMIT_S = 3, 1.0
+SNIPER_LIVES, LOCK_LIMIT_S = 3, 0.5  # lock 0.5 วิ ตามค่าเริ่มต้นของ game engine
 
 
 def load_env():
@@ -129,6 +129,7 @@ class Round:
         self.red_started = 0.0  # เวลา (elapsed) ที่ไฟแดงล่าสุดเริ่ม
         self.caught = None      # (part, seconds into red, score ratio) ตอนโดนจับด้วยกล้อง
         self.lives, self.hits, self.dodges, self.lock_s = SNIPER_LIVES, 0, 0, 0.0
+        self.shots, self.misses, self.shot_log, self.last_shot = 0, 0, [], None
 
     def set_state(self, state):
         self.state = state
@@ -141,7 +142,8 @@ class Round:
         body = {"round_id": self.round_id, "mode": self.mode, "state": self.state,
                 "remaining_s": max(0, round(self.limit - self.elapsed))}
         if self.mode == "sniper":
-            body.update(lives=self.lives, hits=self.hits, dodges=self.dodges)
+            body.update(lives=self.lives, hits=self.hits, dodges=self.dodges, shots=self.shots, misses=self.misses,
+                        last_shot=self.last_shot, limit_s=self.limit)
         self.d.send("gateway-01", "rlgl/game/state", body, qos=1, retain=True)
 
     def camera(self, facing, pan):
@@ -210,13 +212,14 @@ class Round:
                      "imu_baseline_s": round(progress * seconds, 1), "baseline_s": seconds})
 
     def aim(self, plan, step_s):
-        """คนคุม joystick เล็งกล้อง: ผู้เล่นอยู่ในกรอบครบ LOCK_LIMIT_S = โดนยิง 1 ครั้ง"""
+        """คนคุม joystick เล็งกล้อง: lock ครบ LOCK_LIMIT_S แล้วกดยิง = โดน 1 ครั้ง, บางครั้งกดยิงก่อน lock ครบ = พลาด"""
         if plan == "stay":
             in_box = random.random() < 0.85
         else:
-            in_box = random.random() < 0.45
+            in_box = random.random() < 0.2
         self.lock_s = round(self.lock_s + step_s, 2) if in_box else max(0.0, round(self.lock_s - step_s * 2, 2))
         hit = self.lock_s >= LOCK_LIMIT_S
+        early = not hit and ((in_box and self.lock_s >= 0.3 and random.random() < 0.05) or random.random() < 0.004)
         self.d.send("gateway-01", "rlgl/sniper/aim",
                     {"round_id": self.round_id, "in_box": int(in_box), "lock_s": min(self.lock_s, LOCK_LIMIT_S),
                      "lock_limit_s": LOCK_LIMIT_S, "part": "torso",
@@ -224,8 +227,15 @@ class Round:
         pan = int(90 + random.gauss(0, 12))
         self.d.send("station-01", "rlgl/station/camera",
                     {"pan": pan, "tilt": int(90 + random.gauss(0, 4)), "facing": "player"}, qos=1, retain=True)
-        if hit:
-            self.hits, self.lives, self.lock_s = self.hits + 1, self.lives - 1, 0.0
+        if hit or early:
+            self.shots += 1
+            self.last_shot = "hit" if hit else "miss"
+            self.shot_log.append({"n": self.shots, "t": round(self.elapsed, 1), "hit": int(hit),
+                                  "lock_s": round(min(self.lock_s, LOCK_LIMIT_S + 0.3), 2)})
+            if hit:
+                self.hits, self.lives, self.lock_s = self.hits + 1, self.lives - 1, 0.0
+            else:
+                self.misses += 1
             self.send_state()
         return hit
 
@@ -277,6 +287,7 @@ class Round:
         self.camera("player", 90)
         started = self.calibrate()
         self.set_state("SNIPER")
+        # sniper: ไม่มีการแตะเส้นชัย, runner รอดจนหมดเวลา = ชนะ (win / timeout), โดนครบ 3 = sniper ชนะ (hits)
         plan = {"win": ["dodge", "stay", "dodge"], "hits": ["stay"] * SNIPER_LIVES, "timeout": ["dodge"]}
         outcome = None
         for leg in plan[self.scenario]:
@@ -291,16 +302,17 @@ class Round:
             if leg == "stay" and not hit:  # ยังไม่โดน ยืนต่อจนโดน
                 self.run_for(3, sniper="stay")
         if outcome is None:
-            if self.scenario == "win":
-                self.run_for(2, sniper="dodge")
-                self.distance = 48.0
-                self.d.send("gateway-01", "rlgl/gateway/finish", {"touched": 1, "round_id": self.round_id}, qos=1)
-                outcome = ("WIN", "touch")
+            while self.lives > 0 and self.elapsed < self.limit - 0.01:
+                self.run_for(self.limit - self.elapsed, sniper="dodge")  # หลบจนหมดเวลา (ยังโดนได้ระหว่างนี้)
+            if self.lives <= 0:
+                outcome = ("GAME_OVER", "hits")
             else:
                 self.elapsed = self.limit
-                outcome = ("GAME_OVER", "timeout")
+                outcome = ("WIN", "survived")
         result, reason = outcome
-        return self.finish(started, result, reason, result, {"hits": self.hits, "dodges": self.dodges})
+        return self.finish(started, result, reason, result,
+                           {"hits": self.hits, "dodges": self.dodges, "shots": self.shots, "misses": self.misses,
+                            "lives_left": self.lives, "limit_s": self.limit, "shot_log": self.shot_log})
 
     def finish(self, started, outcome, reason, final, extra):
         ended = int(time.time() * 1000)

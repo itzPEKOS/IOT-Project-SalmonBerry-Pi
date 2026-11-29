@@ -19,8 +19,8 @@ web/
 
 | คำสั่ง | ใช้เมื่อ |
 |---|---|
-| `.\run.cmd` | ใช้งานปกติ เปิดเฉพาะเครื่องนี้ แล้วเปิด browser เป็นจอผู้เล่นให้ |
-| `.\run.cmd -Lan` | วันรวมระบบ ให้ Pi ส่งวิดีโอเข้ามาและเครื่องอื่นเปิดดูได้ (บอก IP ที่ต้องใช้ให้) |
+| `.\run.cmd` | ใช้งานปกติ: Pi ส่งคลิปเข้ามาได้ เครื่องอื่นในวงเปิดดูได้ (บอก IP ที่ Pi ต้องใช้ให้) แล้วเปิด browser เป็นจอผู้เล่นให้ |
+| `.\run.cmd -Local` | เปิดเฉพาะเครื่องนี้ (Pi ส่งคลิปเข้ามาไม่ได้) · `-Lan` แบบเดิมยังใช้ได้ ผลเหมือน `.\run.cmd` |
 | `.\run.cmd -Sim` | ลองหน้าเว็บด้วยตัวจำลอง **แยกขาดจากของจริง**: ไม่ต่อ MQTT broker, ไม่อัปวิดีโอขึ้น cloud, ฐานข้อมูล `data/dev.db`, คลิป `data/dev-clips/` |
 | `.\run.cmd -Dev` | ฐานข้อมูลแยก + เปิด `/dev/publish` แต่**ยังต่อ broker** ใช้ตอนรันตัวจำลองผ่าน MQTT เองเพื่อดู Grafana |
 
@@ -132,6 +132,9 @@ node --test tests/frontend/logic.test.mjs
 | `RLGL_STREAM_URL` | ไม่ตั้ง | ภาพสดจาก Pi (MJPEG ผ่าน HTTP) เช่น `http://<IP ของ Pi>:8080/stream.mjpg` หน้าเว็บดึงตรงจาก Pi ใช้ในหน้า calibrate และ Sniper |
 | `RLGL_GRAFANA_URL` | `http://<เครื่องนี้>:3000/d/rlgl-main` | ปุ่ม OPEN GRAFANA ในหน้ารายละเอียดรอบ |
 | `RLGL_TRACK_CM` | `300` | ระยะจาก ultrasonic ถึงเส้นเริ่ม (cm) ใช้คิดว่าเดินมาแล้วกี่เมตร |
+| `RLGL_STREAM_ROTATE` | `0` | `180` = กล้องติดกลับหัว หมุนภาพสดและคลิปบนหน้าเว็บ (ภาพที่ MediaPipe เห็นยังกลับหัว แก้ที่ Pi จะดีกว่า) |
+| `GEMINI_API_KEY` | ไม่ตั้ง | API key จาก [Google AI Studio](https://aistudio.google.com) ถ้าตั้งจะเรียก Gemini สรุป AI Insights; ถ้าไม่ตั้งใช้ template สำเร็จรูปแทน |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | ชื่อโมเดล Gemini ที่ใช้ (เปลี่ยนได้ถ้าออกโมเดลใหม่) |
 
 # ข้อมูลสำหรับคนทำ frontend
 
@@ -233,10 +236,13 @@ topic อื่นใน [`docs/mqtt-contract.md`](../../docs/mqtt-contract.md) 
 
 | คำขอ | ได้อะไร |
 |---|---|
-| `GET /api/session` | `player` (คนที่จะเล่นรอบถัดไป หรือ `null`, ตัวเลขเป็นของโหมดที่เลือก), `next_round_number`, `mode` |
+| `GET /api/session` | `player` (คนที่จะเล่นรอบถัดไป หรือ `null`, ตัวเลขเป็นของโหมดที่เลือก · โหมด sniper = runner), `sniper` (โหมด sniper: `name`, `rounds_played`, `wins`, `accuracy`, `best_ko_s`, `rank` หรือ `null`), `next_round_number`, `mode` |
+| `POST /api/session/sniper` ส่ง `{"name":"SALMON"}` / `DELETE /api/session/sniper` | เลือก / เลิกใช้ชื่อ sniper (ชื่อซ้ำกับ runner ในโหมด sniper ได้ `409`) |
+| `POST /api/session/swap` | สลับ runner กับ sniper สำหรับรอบถัดไป |
+| `GET /api/sniper/board?limit=5` | scoreboard โหมด sniper: `summary` (`duels`, `players`, `sniper_wins`, `sniper_win_rate`, `accuracy`, `best_escape`), `runners` (เวลาหนีเร็วสุด + `lives_left`), `snipers` (เรียงตาม `accuracy` แล้ว `best_ko_s`), `duels` (การดวลล่าสุด + `winner` = `runner` / `sniper`) |
 | `POST /api/session` ส่ง `{"name":"BERRY"}` | เลือกชื่อ (สร้างใหม่ถ้ายังไม่มี) ได้ข้อมูลแบบเดียวกับข้างบน |
 | `DELETE /api/session` | เลิกใช้ชื่อ รอบถัดไปไม่มีชื่อ |
-| `POST /api/cmd` ส่ง `{"cmd":"start"}` (หรือ `abort`, `green`, `red`, `touch`) | ปุ่มคุมเกมบนหน้าเว็บ backend publish `rlgl/cmd/game` ให้ game engine ตอบ `503` ถ้าไม่ได้ต่อ broker |
+| `POST /api/cmd` ส่ง `{"cmd":"start"}` (หรือ `abort`, `green`, `red`, `touch`, `fire`) | ปุ่มคุมเกมบนหน้าเว็บ backend publish `rlgl/cmd/game` ให้ game engine ตอบ `503` ถ้าไม่ได้ต่อ broker |
 | `POST /api/mode` ส่ง `{"mode":"rlgl"}` หรือ `"sniper"` | เลือกโหมด backend publish `rlgl/game/mode` (retained) ให้ game engine |
 | `GET /api/config` | `stream_url`, `grafana_url`, `track_cm` |
 | `GET /api/players?limit=4` | ผู้เล่นล่าสุด `{"players":[{"name"}]}` |
@@ -246,7 +252,7 @@ topic อื่นใน [`docs/mqtt-contract.md`](../../docs/mqtt-contract.md) 
 | `GET /api/rounds/<round_id>` | ข้อมูลรอบเดียว และ `standing` (เทียบเฉพาะโหมดเดียวกัน) |
 
 - ชื่อใช้ได้ 1-10 ตัว: `A-Z 0-9 _ -` เก็บเป็นตัวพิมพ์ใหญ่ ชื่อภาษาไทยใช้ไม่ได้
-- หนึ่งรอบมี `number` (เลข `#07`), `round_id`, `mode` (`rlgl` / `sniper`), `hits`, `dodges` (เฉพาะ sniper), `player`, `started_at`, `ended_at` (epoch ms ตามนาฬิกา laptop), `duration_s`, `result`, `reason`, `finish_state`, `distance_cm`, `bpm_avg`, `bpm_max`, `bpm_rest`, `red_light_count`, `red_motion_max`, `red_acc_peak_max`, `closest_call`, `caught_part`, `caught_red_s`, `caught_score_ratio`, `video_url` ค่าที่ไม่มีข้อมูลเป็น `null`
+- หนึ่งรอบมี `number` (เลข `#07`), `round_id`, `mode` (`rlgl` / `sniper`), `hits`, `dodges`, `sniper`, `shots`, `misses`, `lives_left`, `limit_s`, `shot_log` (list ของนัด `n`, `t`, `hit`, `lock_s` · ไม่มี = `[]`) (เฉพาะ sniper), `player` (sniper = runner), `started_at`, `ended_at` (epoch ms ตามนาฬิกา laptop), `duration_s`, `result`, `reason`, `finish_state`, `distance_cm`, `bpm_avg`, `bpm_max`, `bpm_rest`, `red_light_count`, `red_motion_max`, `red_acc_peak_max`, `closest_call`, `caught_part`, `caught_red_s`, `caught_score_ratio`, `video_url` ค่าที่ไม่มีข้อมูลเป็น `null`
 - `bpm_rest`, `closest_call`, `caught_*` จะเป็น `null` จนกว่า Pi จะส่ง field ที่เสนอไว้ใน[ข้อตกลง MQTT](../../docs/mqtt-contract.md) (ตัวจำลองยังไม่ส่ง)
 - `closest_call` ใช้ `score_ratio` หรือ `score` (ชื่อที่ `pi_client.py` ส่ง) และ `red_motion_max` ใช้ `motion_score` หรือ `raw`
 - `standing` มีเฉพาะรอบที่ชนะและมีชื่อ: `rank`, `personal_best`, `new_record`, `beaten` (`{"player","by_s"}` หรือ `null`) **คิดจากสถานการณ์ตอนจบรอบนั้น** ส่วน `rank` ใน `/api/players` และ `/api/leaderboard` คืออันดับปัจจุบัน
@@ -258,7 +264,8 @@ topic อื่นใน [`docs/mqtt-contract.md`](../../docs/mqtt-contract.md) 
 
 - สร้างรอบเมื่อเห็น `round_id` ใหม่ใน state `CALIBRATE`, `GREEN_LIGHT`, `TRANSITION`, `RED_LIGHT` หรือ `SNIPER` และผูกกับชื่อที่เลือกอยู่ตอนนั้น
 - โหมดของรอบมาจาก field `mode` ใน `rlgl/game/state` ถ้า game engine ไม่ส่งมา ใช้โหมดที่เลือกบนหน้าเว็บตอนรอบเริ่ม
-- เลือกชื่อใหม่ระหว่าง `CALIBRATE` ใช้กับรอบนั้น ถ้าเริ่มเล่นแล้วใช้กับรอบถัดไป
+- เลือกชื่อใหม่ระหว่าง `CALIBRATE` ใช้กับรอบนั้น ถ้าเริ่มเล่นแล้วใช้กับรอบถัดไป (ทั้ง runner และ sniper)
+- โหมด sniper: `sniper_id` เก็บคนยิง, `shot_log` เก็บเป็น JSON ในคอลัมน์ข้อความ ฐานข้อมูลเก่าได้คอลัมน์ใหม่เองตอนเปิด (`sniper_id`, `shots`, `misses`, `lives_left`, `limit_s`, `shot_log`)
 - `WIN`, `GAME_OVER`, `IDLE` ไม่สร้างรอบ เพราะ `rlgl/game/state` เป็น retained อาจเป็นของรอบเก่าที่ broker ส่งซ้ำ
 - ผลแรกของแต่ละรอบเท่านั้นที่ถูกเก็บ **game engine ต้องไม่ใช้ `round_id` ซ้ำ** แม้ปิดเปิดใหม่ (ถ้าซ้ำ รอบใหม่จะไม่ถูกบันทึก และ log ของ backend จะเตือน)
 - ถ้าบันทึกลงฐานข้อมูลไม่ได้ จอผู้เล่นยังได้รับข้อมูลตามปกติ ข้อผิดพลาดอยู่ใน log

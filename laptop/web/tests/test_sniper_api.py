@@ -1,3 +1,4 @@
+import pytest
 """โหมดเกม (rlgl / sniper): เลือกจากหน้าเว็บ, บันทึกรอบแยกโหมด, อันดับแยกโหมด"""
 import sqlite3
 
@@ -156,13 +157,26 @@ def test_config_gives_the_web_page_the_stream_and_grafana_addresses(tmp_path):
     with client:
         assert client.get("/api/config").json() == {"stream_url": "http://192.168.1.50:8080/stream.mjpg",
                                                     "grafana_url": "http://localhost:3000/d/rlgl-main",
-                                                    "track_cm": 350}
+                                                    "track_cm": 350, "stream_rotate": 0}
 
 
 def test_config_has_defaults_when_nothing_is_set(tmp_path):
     client, _ = make(tmp_path)
     with client:
-        assert client.get("/api/config").json() == {"stream_url": None, "grafana_url": None, "track_cm": 300}
+        assert client.get("/api/config").json() == {"stream_url": None, "grafana_url": None, "track_cm": 300,
+                                                    "stream_rotate": 0}
+
+
+def test_config_tells_the_page_to_turn_an_upside_down_camera(tmp_path):
+    client, _ = make(tmp_path, stream_rotate=180)
+    with client:
+        assert client.get("/api/config").json()["stream_rotate"] == 180
+
+
+@pytest.mark.parametrize("value, expected", [("180", 180), ("0", 0), ("", 0), ("90", 0), ("upside", 0)])
+def test_stream_rotate_from_the_environment_accepts_only_0_or_180(monkeypatch, value, expected):
+    monkeypatch.setenv("RLGL_STREAM_ROTATE", value)
+    assert Settings.from_env().stream_rotate == expected
 
 
 def test_settings_read_the_web_config_from_the_environment(monkeypatch):

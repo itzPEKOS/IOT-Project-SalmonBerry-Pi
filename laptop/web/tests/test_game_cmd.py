@@ -8,7 +8,7 @@ from test_api import make
 CMD = "rlgl/cmd/game"
 
 
-@pytest.mark.parametrize("cmd", ["start", "abort", "green", "red", "touch"])
+@pytest.mark.parametrize("cmd", ["start", "abort", "green", "red", "touch", "fire"])
 def test_a_game_command_is_sent_to_the_engine(tmp_path, cmd):
     client, recorder = make(tmp_path)
     with client:
