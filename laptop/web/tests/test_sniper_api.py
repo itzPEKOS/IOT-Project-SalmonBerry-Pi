@@ -157,14 +157,14 @@ def test_config_gives_the_web_page_the_stream_and_grafana_addresses(tmp_path):
     with client:
         assert client.get("/api/config").json() == {"stream_url": "http://192.168.1.50:8080/stream.mjpg",
                                                     "grafana_url": "http://localhost:3000/d/rlgl-main",
-                                                    "track_cm": 350, "stream_rotate": 0}
+                                                    "track_cm": 350, "stream_rotate": 0, "player_weight_kg": 60.0}
 
 
 def test_config_has_defaults_when_nothing_is_set(tmp_path):
     client, _ = make(tmp_path)
     with client:
         assert client.get("/api/config").json() == {"stream_url": None, "grafana_url": None, "track_cm": 300,
-                                                    "stream_rotate": 0}
+                                                    "stream_rotate": 0, "player_weight_kg": 60.0}
 
 
 def test_config_tells_the_page_to_turn_an_upside_down_camera(tmp_path):

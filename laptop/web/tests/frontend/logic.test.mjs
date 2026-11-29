@@ -424,3 +424,13 @@ test("background music follows the screen and pauses on red light", () => {
   assert.deepEqual(musicFor({ tab: "live", screen: "sniper", state: "SNIPER" }), { track: "sniper", pause: false });
   assert.deepEqual(musicFor({ tab: "live", screen: "duel", state: "GAME_OVER" }), { track: null, pause: false });
 });
+
+// ---------- แคลอรี (ต้องตรงกับ backend/calories.py) ----------
+import { metFromImu, kcalPerSample } from "../../frontend/js/logic.js";
+
+test("calories from the wrist use the same numbers as the backend", () => {
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  for (const [acc, gyro, met] of [[0, 0, 1.3], [0.045, 0, 1.3], [0.1, 0, 3.0], [0.43, 0, 6.0], [2, 0, 9.0],
+    [0.1, 150, 3.75], [0.1, 900, 4.5], [null, "x", 1.3]]) close(metFromImu(acc, gyro), met);
+  close(kcalPerSample(0.43, 0, 60), 0.005);
+});

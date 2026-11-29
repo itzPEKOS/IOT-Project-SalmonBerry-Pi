@@ -139,8 +139,11 @@
         <div class="hitbox" id="sn-box"><span class="hitbox-label">HIT ZONE</span></div>
         <div class="hit-flash" id="sn-flash"></div>
       </div>
-      <!-- บนซ้าย: ชีพจร -->
-      <div class="hud hud-tl heart-row" data-heart data-compact></div>
+      <!-- บนซ้าย: ชีพจร + แคลอรี (จาก IMU ข้อมือ) -->
+      <div class="hud-col hud-tl">
+        <div class="hud heart-row" data-heart data-compact></div>
+        <div class="hud hud-kcal"><span class="label">CALORIES</span><b id="sn-kcal">--</b><span class="label">KCAL</span></div>
+      </div>
       <!-- บนกลาง: เวลาที่เหลือ -->
       <div class="hud hud-tc">
         <div class="hud-time" id="sn-time">--:--</div>

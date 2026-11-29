@@ -96,7 +96,12 @@ const uint32_t PING_MS          = 60;    // ยิงคลื่นทุก 60
 const uint32_t ECHO_TIMEOUT_US  = 30000; // ไม่มีเสียงสะท้อนใน 30 ms (~5 m) = วัดไม่ได้
 const uint32_t DIST_PLAY_MS     = 100;   // ส่งระยะ 10 Hz ตอนเล่น
 const uint32_t DIST_IDLE_MS     = 1000;  // 1 Hz ตอนว่าง
-const int      MEDIAN_N         = 5;     // median 5 ค่าล่าสุด ตัดค่ากระโดด
+const int      MEDIAN_N         = 7;     // median 7 ค่าล่าสุด (~0.4 วิ) ตัดค่ากระโดดทีละค่า
+// ทำให้ระยะนิ่ง: ค่าที่ส่งออก = median → ตัดค่ากระโดดไกล → ค่าเฉลี่ยแบบนุ่ม (EMA)
+const uint32_t DIST_HOLD_MS     = 600;   // วัดไม่ได้บางครั้ง (เสียงสะท้อนหาย) ยังส่งค่าล่าสุดได้นานเท่านี้ ไม่กระพริบเป็น --
+const float    DIST_JUMP_CM     = 60.0;  // median เปลี่ยนเกินนี้ทันที = น่าจะสะท้อนผิดที่ (ผนัง/พื้น) ยังไม่เชื่อ
+const int      DIST_JUMP_CONFIRM = 4;    // ...จนกว่าจะเห็นค่าใหม่แบบนี้ติดกันกี่ครั้ง (คนเดินไปจริง)
+const float    DIST_SMOOTH      = 0.35;  // 0-1: น้อย = นิ่งแต่ตามช้า, มาก = ตามไวแต่สั่น
 const uint32_t SERVO_EVERY_MS   = 20;    // อัปเดต servo 50 ครั้ง/วินาที
 const uint32_t CAMERA_PUB_MS    = 200;   // ส่งมุมกล้องให้หน้าเว็บไม่เกิน 5 ครั้ง/วินาที
 
@@ -125,6 +130,9 @@ bool     waitingEcho = false;
 float    distBuf[MEDIAN_N];
 int      distCount = 0, distIdx = 0;
 bool     lastDistValid = false;
+uint32_t lastGoodMs = 0;                 // เวลาที่วัดได้ล่าสุด
+float    smoothCm = -1;                  // ระยะที่กรองแล้ว (-1 = ยังไม่มี)
+int      jumpCount = 0;
 uint32_t distSeq = 0, lastDistPubMs = 0;
 
 // ---- touch (จับเวลาใน interrupt ให้แม่นแม้ loop ติดตอนต่อ MQTT) ----
@@ -269,6 +277,19 @@ float medianDist() {
   return tmp[distCount / 2];
 }
 
+// กรองทุกครั้งที่วัดได้ (~16 ครั้ง/วิ): ค่ากระโดดไกลทันทีไม่เชื่อจนกว่าจะเห็นซ้ำ แล้วค่อย ๆ ขยับตาม (EMA)
+void filterDistance(float m) {
+  if (smoothCm < 0) { smoothCm = m; jumpCount = 0; return; }
+  if (fabsf(m - smoothCm) > DIST_JUMP_CM) {
+    if (++jumpCount < DIST_JUMP_CONFIRM) return;   // ยังไม่เชื่อ: ส่งค่าเดิมไปก่อน
+    smoothCm = m;                                  // เห็นซ้ำหลายครั้ง = ย้ายจริง
+    jumpCount = 0;
+    return;
+  }
+  jumpCount = 0;
+  smoothCm += DIST_SMOOTH * (m - smoothCm);
+}
+
 void handleUltrasonic(uint32_t nowMs) {
   if (waitingEcho) {
     if (echoReady) {
@@ -279,6 +300,8 @@ void handleUltrasonic(uint32_t nowMs) {
         distIdx = (distIdx + 1) % MEDIAN_N;
         if (distCount < MEDIAN_N) distCount++;
         lastDistValid = true;
+        lastGoodMs = nowMs;
+        filterDistance(medianDist());
       } else {
         lastDistValid = false;
       }
@@ -297,8 +320,14 @@ void publishDistance(uint32_t nowMs) {
   uint32_t every = isPlaying() ? DIST_PLAY_MS : DIST_IDLE_MS;
   if (nowMs - lastDistPubMs < every) return;
   lastDistPubMs = nowMs;
-  bool valid = lastDistValid && distCount > 0;
-  float cm = valid ? medianDist() : 0;
+  // วัดไม่ได้แค่บางครั้งไม่นับ: ยังใช้ค่าล่าสุดได้ภายใน DIST_HOLD_MS
+  int32_t sinceGood = (int32_t)(nowMs - lastGoodMs);  // มีเครื่องหมาย: กันค่าติดลบกลายเป็นเลขใหญ่
+  bool valid = distCount > 0 && smoothCm >= 0 && sinceGood <= (int32_t)DIST_HOLD_MS;
+  if (!valid && distCount > 0 && sinceGood > (int32_t)DIST_HOLD_MS) {
+    distCount = 0;                                 // หายไปนาน: เริ่มกรองใหม่เมื่อวัดได้อีก
+    smoothCm = -1;
+  }
+  float cm = valid ? smoothCm : 0;
 
 #if DEBUG_SERIAL
   static uint32_t lastDbg = 0;

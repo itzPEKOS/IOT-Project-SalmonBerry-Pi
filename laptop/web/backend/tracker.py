@@ -1,6 +1,8 @@
 """สถานะล่าสุดของเกม และตัวเลขสรุปของแต่ละรอบ (ไม่ผูกกับ MQTT หรือเว็บ)"""
 import math
 import time
+
+from backend.calories import DEFAULT_WEIGHT_KG, kcal_per_sample
 from dataclasses import dataclass, field
 
 STATE = "rlgl/game/state"
@@ -39,6 +41,8 @@ class RoundNumbers:
     red_light_count: int = 0
     closest_call: float | None = None  # คะแนนการขยับเทียบเกณฑ์ที่สูงสุดตอนไฟแดง (1.0 = ถึงเกณฑ์)
     distance_cm: float | None = None
+    calories_kcal: float = 0.0   # ประมาณจาก IMU ข้อมือตลอดช่วงเล่น (ทั้งสองโหมด)
+    imu_playing: int = 0         # จำนวนข้อความ IMU ที่ใช้คิดแคลอรี
     last_playing_state: str | None = None
     red_acc_recent: list = field(default_factory=list)  # (เวลาที่มาถึง, ค่า) ที่ยังตัดสินไม่ได้ว่าอยู่รอยต่อไหม
 
@@ -65,9 +69,10 @@ def _highest(current, value):
 
 
 class GameTracker:
-    def __init__(self, clock=time.monotonic, green_edge_margin_s=GREEN_EDGE_MARGIN_S):
+    def __init__(self, clock=time.monotonic, green_edge_margin_s=GREEN_EDGE_MARGIN_S, weight_kg=DEFAULT_WEIGHT_KG):
         self.clock = clock
         self.margin = green_edge_margin_s
+        self.weight_kg = weight_kg
         self.latest = {}
         self.round_id = None
         self.state = None
@@ -93,9 +98,12 @@ class GameTracker:
         elif topic == DISTANCE and self.state in PLAYING:
             if is_number(payload.get("distance_cm")):
                 self.numbers.distance_cm = payload["distance_cm"]
-        elif topic == IMU and self.state == "RED_LIGHT":
-            # ใช้เวลาตอนรับข้อความ: ค่าที่วัดช่วงผ่อนผันแต่มาถึงช้าอาจถูกนับรวม
-            self._hold_red_sample(payload.get("acc_peak"))
+        elif topic == IMU and self.state in PLAYING:
+            self.numbers.calories_kcal += kcal_per_sample(payload.get("acc_rms"), payload.get("gyro_rms"), self.weight_kg)
+            self.numbers.imu_playing += 1
+            if self.state == "RED_LIGHT":
+                # ใช้เวลาตอนรับข้อความ: ค่าที่วัดช่วงผ่อนผันแต่มาถึงช้าอาจถูกนับรวม
+                self._hold_red_sample(payload.get("acc_peak"))
 
         self.latest[topic] = payload
         if topic == RESULT:
@@ -152,6 +160,8 @@ class GameTracker:
             summary["red_motion_max"] = numbers.red_motion_max
         if numbers.red_acc_peak_max is not None:
             summary["red_acc_peak_max"] = numbers.red_acc_peak_max
+        if numbers.imu_playing:
+            summary["calories_kcal"] = round(numbers.calories_kcal, 2)
         for key in ("closest_call", "distance_cm"):
             if getattr(numbers, key) is not None:
                 summary[key] = getattr(numbers, key)

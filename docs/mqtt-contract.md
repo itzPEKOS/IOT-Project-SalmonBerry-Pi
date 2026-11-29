@@ -25,7 +25,7 @@
 | `rlgl/game/state` | game | 1 / retain | `round_id`, `state`, `remaining_s` ส่งเมื่อเปลี่ยน และทุก 1 วินาทีระหว่างเล่น `COUNTDOWN` เพิ่ม `starts_in_s` (วินาทีจนถึงไฟเขียว), `intro_s`, `count_s` และ `CALIBRATE_FAILED` เพิ่ม `failed` (ชื่อ sensor คั่นด้วย `,`) |
 | `rlgl/game/result` | game | 1 | `round_id`, `result`, `reason`, `started_at`, `ended_at` (epoch ms), `duration_s` |
 | `rlgl/game/media` | backend | 1 | `round_id`, `status` = `ready`, `video_url` |
-| `rlgl/game/summary` | backend | 1 | `round_id`, `bpm_avg`, `bpm_max`, `red_motion_max`, `red_acc_peak_max`, `red_light_count`, `distance_cm` (ค่าสุดท้ายตอนเล่น), `finish_state` (ไฟตอนแตะเส้นชัย), `closest_call` (ค่าที่ไม่มีข้อมูลจะไม่ถูกส่ง; `red_acc_peak_max` ไม่นับ 200 ms สุดท้ายก่อนเปลี่ยนเป็นไฟเขียว) |
+| `rlgl/game/summary` | backend | 1 | `round_id`, `bpm_avg`, `bpm_max`, `red_motion_max`, `red_acc_peak_max`, `red_light_count`, `distance_cm` (ค่าสุดท้ายตอนเล่น), `finish_state` (ไฟตอนแตะเส้นชัย), `closest_call`, `calories_kcal` (ประมาณจาก `rlgl/wrist/imu` ระหว่างเล่น: ความเร่ง → MET + gyro เพิ่มได้ถึง 1.5 MET × น้ำหนัก `RLGL_PLAYER_WEIGHT_KG` ดู `laptop/web/backend/calories.py`) (ค่าที่ไม่มีข้อมูลจะไม่ถูกส่ง; `red_acc_peak_max` ไม่นับ 200 ms สุดท้ายก่อนเปลี่ยนเป็นไฟเขียว) |
 | `rlgl/status/<device_id>` | ทุกอุปกรณ์ | 1 / retain, ตั้ง LWT | `status` = `online`, `offline` |
 
 `device_id` ของแต่ละตัว: `wrist-01`, `station-01`, `finish-01`, `gateway-01`, `backend-01`, `web-01`, `game-01` (game engine บน laptop)

@@ -3,7 +3,7 @@
 // เปิดเป็นจอคนดู:   http://<laptop>:8000/?role=viewer
 import {
   PLAYING, ROUND_LIMIT_S, Recorder, SNIPER_LIMIT_S, SNIPER_LIVES, bpmFresh, causeText, clipOffset, clock, controlsFor,
-  countdown, countdownPhase, duelOutcome, nearShot, partName, percent, progress, roundLabel, roundLimit, screenFor,
+  countdown, countdownPhase, duelOutcome, kcalPerSample, nearShot, partName, percent, progress, roundLabel, roundLimit, screenFor,
   shotMarks, shotStats, whatHappened,
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
@@ -26,7 +26,7 @@ const T = {
   state: "rlgl/game/state", result: "rlgl/game/result", summary: "rlgl/game/summary", media: "rlgl/game/media",
   mode: "rlgl/game/mode", calibration: "rlgl/game/calibration", heart: "rlgl/wrist/heartrate",
   distance: "rlgl/gateway/distance", vision: "rlgl/gateway/vision", aim: "rlgl/sniper/aim",
-  camera: "rlgl/station/camera",
+  camera: "rlgl/station/camera", imu: "rlgl/wrist/imu",
 };
 
 // เสียง: จอผู้เล่นเปิดเสียงเป็นค่าตั้งต้น จอคนดูปิดไว้ (กดปุ่ม SOUND ที่มุมบนเปลี่ยนได้ และจำไว้ใน browser นั้น)
@@ -40,7 +40,8 @@ const num = (v) => typeof v === "number" && Number.isFinite(v);
 const app = {
   latest: {},
   connected: false,
-  config: { stream_url: null, grafana_url: null, track_cm: 300 },
+  config: { stream_url: null, grafana_url: null, track_cm: 300, player_weight_kg: 60 },
+  kcal: { roundId: null, total: 0, samples: 0 },  // แคลอรีของรอบนี้ นับสดจาก IMU ข้อมือระหว่างเล่น
   session: { player: null, sniper: null, next_round_number: null, mode: "rlgl" },
   tab: "live",
   sub: "overview",
@@ -188,6 +189,14 @@ function onMessage(topic, payload, now) {
     if (app.bpmPoints.length > 400) app.bpmPoints.splice(0, app.bpmPoints.length - 400);
   }
   if (topic === T.aim) app.aimAt = now;
+  if (topic === T.imu) {
+    const state = app.latest[T.state];
+    if (state && PLAYING.includes(state.state)) {
+      if (app.kcal.roundId !== state.round_id) app.kcal = { roundId: state.round_id, total: 0, samples: 0 };
+      app.kcal.total += kcalPerSample(payload.acc_rms, payload.gyro_rms, app.config.player_weight_kg);
+      app.kcal.samples += 1;
+    }
+  }
   if (topic === T.mode && payload.mode) app.session = { ...app.session, mode: payload.mode };
   app.latest[topic] = payload;
   app.recorder.message(topic, payload, now);
@@ -747,6 +756,8 @@ function renderSniper() {
   const fullTime = app.limit ?? SNIPER_LIMIT_S;
   segbar($("#sn-timebar"), 30, num(state.remaining_s) ? Math.ceil((state.remaining_s / fullTime) * 30) : 0);
   $("#sn-time").classList.toggle("low", num(state.remaining_s) && state.remaining_s <= 10);
+  const kcal = app.kcal.roundId === state.round_id && app.kcal.samples ? app.kcal.total : null;
+  $("#sn-kcal").textContent = kcal === null ? "--" : kcal.toFixed(1);
   renderHearts($("#v-sniper"));
   renderCountdown($("#v-sniper"));
 }
@@ -847,6 +858,12 @@ function roundData() {
   return { roundId, result, round, data };
 }
 
+/** แคลอรีของรอบ: ค่าที่ backend สรุปไว้ (rlgl/game/summary) ถ้ายังไม่มาใช้ค่าที่หน้านี้นับสด */
+function kcalOf(data, roundId) {
+  if (num(data.calories_kcal)) return data.calories_kcal;
+  return app.kcal.roundId === roundId && app.kcal.samples ? app.kcal.total : null;
+}
+
 function statCard(label, value, sub) {
   return `<div class="stat-card"><div class="label">${esc(label)}</div><div class="v">${esc(value)}</div><p>${esc(sub)}</p></div>`;
 }
@@ -904,7 +921,7 @@ function renderDuel() {
     <div class="stat-cards">${[
       statCard(escaped && data.reason === "touch" ? "ESCAPE" : "SURVIVED", num(data.duration_s) ? data.duration_s.toFixed(1) : "--", `sec · of ${Math.round(num(data.limit_s) ? data.limit_s : SNIPER_LIMIT_S)}`),
       statCard("LIVES", lives !== null ? `${lives}/${SNIPER_LIVES}` : "--", lives === null ? "" : lives === 0 ? "all lost" : `${SNIPER_LIVES - lives} hit${SNIPER_LIVES - lives === 1 ? "" : "s"} taken`),
-      statCard("DODGED", stats.misses ?? "--", stats.shots ? `of ${stats.shots} shot${stats.shots === 1 ? "" : "s"}` : "shots missed"),
+      statCard("CALORIES", num(kcalOf(data, roundId)) ? kcalOf(data, roundId).toFixed(1) : "--", "kcal · from wrist motion"),
       statCard("AVG BPM", num(data.bpm_avg) ? String(Math.round(data.bpm_avg)) : "--", num(data.bpm_max) ? `peak ${Math.round(data.bpm_max)}` : "heart rate"),
     ].join("")}</div>`;
   $("#duel-sstats").className = `panel duel-panel ${done && out.winner === "sniper" ? "win red" : ""}`;
@@ -1242,10 +1259,9 @@ function renderDetail() {
       <span class="small muted">${stats.shots ?? 0} fired · ${stats.hits ?? 0} hit · ${stats.misses ?? 0} missed</span></div>${shotRowsHtml(d)}`;
     renderLanes(d);
     updatePlayhead();
-    const where = progress(d.distance_cm, app.config.track_cm);
     $("#d-mini").innerHTML = [
       ["TIME", clock(d.duration_s), ""], ["ACCURACY", percent(stats.accuracy), "red"],
-      ["DISTANCE", where ? `${where.covered_m.toFixed(1)} m` : "--", ""], ["MAX BPM", num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
+      ["CALORIES", num(d.calories_kcal) ? `${d.calories_kcal.toFixed(1)} kcal` : "--", "yellow"], ["MAX BPM", num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
     ].map(([k, v, c]) => `<div><div class="label">${k}</div><div class="v ${c}">${esc(v)}</div></div>`).join("");
     setGrafana(d);
     return;

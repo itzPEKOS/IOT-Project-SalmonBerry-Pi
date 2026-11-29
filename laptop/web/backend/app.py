@@ -66,6 +66,7 @@ class Settings:
     display_timeout: float = 6.0
     cors_origins: tuple = ()
     web_dir: pathlib.Path | None = None
+    player_weight_kg: float = 60.0  # ใช้ประมาณแคลอรีจาก IMU ข้อมือ
     sfx_dir: pathlib.Path | None = None  # เสียงของเกม (โฟลเดอร์ sfx/ ที่ root ของ repo) หน้าเว็บโหลดจาก /sfx/<ชื่อไฟล์>
     stream_url: str | None = None  # ภาพสดจาก Pi (MJPEG ผ่าน HTTP) ที่หน้าเว็บดึงเอง
     grafana_url: str | None = None
@@ -117,6 +118,7 @@ class Settings:
             cors_origins=tuple(o.strip() for o in values.get("RLGL_CORS_ORIGINS", "").split(",") if o.strip()),
             web_dir=WEB_DIR / "frontend",
             sfx_dir=pathlib.Path(values.get("RLGL_SFX_DIR") or LAPTOP_DIR.parent / "sfx"),
+            player_weight_kg=float(values.get("RLGL_PLAYER_WEIGHT_KG") or 60),
             stream_url=values.get("RLGL_STREAM_URL") or None,
             grafana_url=values.get("RLGL_GRAFANA_URL") or None,
             track_cm=int(values.get("RLGL_TRACK_CM") or 300),
@@ -149,14 +151,14 @@ def decode_mqtt(topic, raw):
 class Hub:
     """ทำงานบน event loop เดียว จึงไม่ต้องใช้ lock"""
 
-    def __init__(self, publisher, store):
+    def __init__(self, publisher, store, weight_kg=60.0):
         self.publisher = publisher
         self.store = store
         self.player_id = self.player_name = None  # คนที่จะเล่นรอบถัดไป (โหมด sniper = runner)
         self.sniper_id = self.sniper_name = None  # โหมด sniper: คนเล็งและยิงของรอบถัดไป
         self.mode = DEFAULT_MODE  # โหมดที่เลือกจากหน้าเว็บ (game engine อ่านจาก rlgl/game/mode)
         self.saved_round = None
-        self.tracker = GameTracker()
+        self.tracker = GameTracker(weight_kg=weight_kg)
         self.queues = set()
         self.displays = 0
         self.seq = {}
@@ -337,7 +339,7 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
     store = Store(settings.db_path)
     insights_svc = insights_service or InsightsService(settings)
     link = MqttLink(settings) if publisher is None and settings.mqtt_host else None
-    hub = Hub(publisher or (link.publish if link else lambda *args: None), store)
+    hub = Hub(publisher or (link.publish if link else lambda *args: None), store, settings.player_weight_kg)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -471,7 +473,8 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
     @app.get("/api/config")
     async def web_config():
         return {"stream_url": settings.stream_url, "grafana_url": settings.grafana_url,
-                "track_cm": settings.track_cm, "stream_rotate": settings.stream_rotate}
+                "track_cm": settings.track_cm, "stream_rotate": settings.stream_rotate,
+                "player_weight_kg": settings.player_weight_kg}
 
     def session():
         stats = store.player_stats(hub.player_name, hub.mode) if hub.player_name else None

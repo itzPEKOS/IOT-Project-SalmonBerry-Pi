@@ -28,11 +28,11 @@ RESULT_FIELDS = {"reason": str, "duration_s": float, "caught_part": str, "caught
 # คอลัมน์ที่เพิ่มทีหลัง: ฐานข้อมูลเก่าจะถูกเพิ่มให้ตอนเปิด
 ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INTEGER", "dodges": "INTEGER",
                  "sniper_id": "INTEGER REFERENCES players(id)", "shots": "INTEGER", "misses": "INTEGER",
-                 "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT"}
+                 "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT", "calories_kcal": "REAL"}
 SHOT_LOG_MAX = 200  # นัดต่อรอบที่เก็บได้ (60 วิ ยิงได้ไม่เกิน 120 นัดเพราะ reload 0.5 วิ)
 SUMMARY_FIELDS = {"bpm_avg": float, "bpm_max": float, "red_light_count": float, "red_motion_max": float,
                   "red_acc_peak_max": float, "closest_call": float, "distance_cm": float,
-                  "finish_state": str}
+                  "finish_state": str, "calories_kcal": float}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (
@@ -71,7 +71,7 @@ SELECT r.id AS number, r.round_id, r.mode, p.name AS player, s.name AS sniper, r
        r.duration_s, r.result, r.reason, r.finish_state, r.caught_part, r.caught_red_s, r.caught_score_ratio,
        r.distance_cm, r.bpm_rest, r.bpm_avg, r.bpm_max, r.red_light_count, r.red_motion_max,
        r.red_acc_peak_max, r.closest_call, r.hits, r.dodges, r.shots, r.misses, r.lives_left, r.limit_s,
-       r.shot_log, r.clip_file
+       r.shot_log, r.calories_kcal, r.clip_file
 FROM rounds r LEFT JOIN players p ON p.id = r.player_id LEFT JOIN players s ON s.id = r.sniper_id
 """
 SNIPER_DONE = f"r.mode = 'sniper' AND r.{FINISHED}"

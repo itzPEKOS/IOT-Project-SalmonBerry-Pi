@@ -374,3 +374,27 @@ export function nearShot(shots, t, dir) {
   if (dir > 0) return shots.find((s) => s.t > t + eps) ?? null;
   return [...shots].reverse().find((s) => s.t < t - eps) ?? null;
 }
+
+// ---------------------------------------------------------------- แคลอรีจาก IMU ข้อมือ
+// สูตรเดียวกับ backend/calories.py (ค่าคงที่ต้องตรงกัน): ความเร่ง (mg) → MET ตามจุดตัดของ accelerometer ที่ข้อมือ
+// + gyro เพิ่มได้ถึง 1.5 MET, kcal = MET × น้ำหนัก × เวลา, ทุกข้อความ IMU = 0.05 วินาที
+export const IMU_SAMPLE_S = 0.05;
+const ACC_MET_POINTS = [[0, 1.3], [45, 1.3], [100, 3.0], [430, 6.0], [1000, 9.0]];
+const GYRO_FULL_DPS = 300;
+const GYRO_BONUS_MET = 1.5;
+
+export function metFromImu(accRmsG, gyroRmsDps) {
+  const mg = isNumber(accRmsG) ? Math.max(0, accRmsG * 1000) : 0;
+  let met = ACC_MET_POINTS[ACC_MET_POINTS.length - 1][1];
+  for (let i = 0; i < ACC_MET_POINTS.length - 1; i++) {
+    const [x0, y0] = ACC_MET_POINTS[i];
+    const [x1, y1] = ACC_MET_POINTS[i + 1];
+    if (mg <= x1) { met = y0 + ((y1 - y0) * (mg - x0)) / (x1 - x0); break; }
+  }
+  const gyro = isNumber(gyroRmsDps) ? Math.max(0, gyroRmsDps) : 0;
+  return met + GYRO_BONUS_MET * Math.min(1, gyro / GYRO_FULL_DPS);
+}
+
+export function kcalPerSample(accRmsG, gyroRmsDps, weightKg = 60) {
+  return (metFromImu(accRmsG, gyroRmsDps) * weightKg * IMU_SAMPLE_S) / 3600;
+}

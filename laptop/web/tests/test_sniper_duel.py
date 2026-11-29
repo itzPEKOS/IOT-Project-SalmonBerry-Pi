@@ -219,3 +219,33 @@ def test_the_page_still_works_without_an_sfx_folder(tmp_path):
     with client:
         assert client.get("/sfx/hit.mp3").status_code == 404
         assert client.get("/api/health").status_code == 200
+
+
+# ---------- แคลอรีจาก IMU ข้อมือ ----------
+
+from backend.calories import kcal_per_sample, met_from_imu
+
+
+@pytest.mark.parametrize("acc, gyro, met", [(0.0, 0, 1.3), (0.045, 0, 1.3), (0.1, 0, 3.0), (0.43, 0, 6.0),
+                                           (2.0, 0, 9.0), (0.1, 150, 3.75), (0.1, 900, 4.5), (None, "x", 1.3)])
+def test_met_from_wrist_motion(acc, gyro, met):
+    assert met_from_imu(acc, gyro) == pytest.approx(met)
+
+
+def test_kcal_of_one_imu_message():
+    # 6 MET, 60 kg, 0.05 s → 6 × 60 × 0.05 / 3600
+    assert kcal_per_sample(0.43, 0, 60) == pytest.approx(0.005)
+
+
+def test_a_round_summary_has_the_calories_from_the_wrist(tmp_path):
+    client, recorder = make(tmp_path, player_weight_kg=60.0)
+    with client:
+        inject(client, "rlgl/game/state", {"round_id": "c1", "state": "CALIBRATE", "mode": "sniper"})
+        inject(client, "rlgl/wrist/imu", {"acc_rms": 0.43, "acc_peak": 0.6, "gyro_rms": 0})  # calibrate: ไม่นับ
+        inject(client, "rlgl/game/state", {"round_id": "c1", "state": "SNIPER", "mode": "sniper"})
+        for _ in range(1200):  # 60 วินาที ที่ 6 MET
+            inject(client, "rlgl/wrist/imu", {"acc_rms": 0.43, "acc_peak": 0.6, "gyro_rms": 0})
+        inject(client, "rlgl/game/result", {"round_id": "c1", "mode": "sniper", "result": "WIN", "reason": "survived"})
+        summary = recorder.of("rlgl/game/summary")[-1][1]
+        assert summary["calories_kcal"] == pytest.approx(6.0)  # 6 MET × 60 kg × 1/60 ชม.
+        assert client.get("/api/rounds/c1").json()["calories_kcal"] == pytest.approx(6.0)

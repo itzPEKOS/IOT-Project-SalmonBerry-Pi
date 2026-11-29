@@ -583,9 +583,13 @@ table.history td.cause.lose { color: var(--red); }
 .hud { position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px;
   background: rgba(10, 11, 23, .78); border: 3px solid var(--border-dark); box-shadow: var(--shadow-s); }
 .hud-small { font-size: 14px; color: var(--muted); }
-.hud-tl { left: 20px; top: 20px; }
-.hud-tl.heart-row { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; padding: 12px 18px; }
+.hud-col { position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 10px; }
+.hud-col .hud { position: static; }
+.hud-tl { left: 20px; top: 20px; align-items: stretch; }
+.hud-tl .heart-row { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; padding: 12px 18px; }
 .hud-tl .bpm { font-size: 34px; }
+.hud-kcal { flex-direction: row; align-items: baseline; gap: 12px; }
+.hud-kcal b { font-family: var(--pixel); font-weight: normal; font-size: 26px; color: var(--yellow); }
 .hud-tc { left: 50%; top: 20px; transform: translateX(-50%); align-items: center; min-width: 300px; }
 .hud-time { font-family: var(--pixel); font-size: clamp(34px, 4vw, 56px); line-height: 1.1; color: var(--yellow); }
 .hud-time.low { color: var(--red); animation: cd-blink 1s steps(2) infinite; }

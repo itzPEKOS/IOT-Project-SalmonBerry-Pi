@@ -132,6 +132,7 @@ node --test tests/frontend/logic.test.mjs
 | `RLGL_STREAM_URL` | ไม่ตั้ง | ภาพสดจาก Pi (MJPEG ผ่าน HTTP) เช่น `http://<IP ของ Pi>:8080/stream.mjpg` หน้าเว็บดึงตรงจาก Pi ใช้ในหน้า calibrate และ Sniper |
 | `RLGL_GRAFANA_URL` | `http://<เครื่องนี้>:3000/d/rlgl-main` | ปุ่ม OPEN GRAFANA ในหน้ารายละเอียดรอบ |
 | `RLGL_TRACK_CM` | `300` | ระยะจาก ultrasonic ถึงเส้นเริ่ม (cm) ใช้คิดว่าเดินมาแล้วกี่เมตร |
+| `RLGL_PLAYER_WEIGHT_KG` | `60` | น้ำหนักผู้เล่นที่ใช้ประมาณแคลอรีจาก IMU ข้อมือ (`calories_kcal` ในผลรอบ และบนจอ Sniper) |
 | `RLGL_SFX_DIR` | `sfx/` ที่ root ของ repo | ไฟล์เสียงของเกม หน้าเว็บโหลดจาก `/sfx/<ชื่อไฟล์>` (ไม่มีโฟลเดอร์ = เกมเงียบ เล่นได้ปกติ) |
 | `RLGL_STREAM_ROTATE` | `0` | `180` = กล้องติดกลับหัว หมุนภาพสดและคลิปบนหน้าเว็บ (ภาพที่ MediaPipe เห็นยังกลับหัว แก้ที่ Pi จะดีกว่า) |
 | `GEMINI_API_KEY` | ไม่ตั้ง | API key จาก [Google AI Studio](https://aistudio.google.com) ถ้าตั้งจะเรียก Gemini สรุป AI Insights; ถ้าไม่ตั้งใช้ template สำเร็จรูปแทน |
