@@ -287,6 +287,22 @@ function attachStream(holder, on) {
   holder.prepend(img);
 }
 
+// กรอบ HIT ZONE ต้องตรงกับกรอบที่ Pi ใช้ตัดสิน (สัดส่วนของ "ภาพ" ไม่ใช่ของกล่อง scope)
+// ภาพแสดงแบบ object-fit: contain จึงมีขอบดำเมื่อสัดส่วนไม่เท่ากัน → คำนวณขนาดภาพที่แสดงจริงแล้วตั้งขนาดกรอบเป็น px
+function fitHitbox(holder, aim) {
+  const box = holder && $(".hitbox", holder);
+  if (!box) return;
+  const img = $("img", holder);
+  const bw = num(aim?.box_w) ? aim.box_w : 0.22, bh = num(aim?.box_h) ? aim.box_h : 0.34;
+  if (!img || !img.naturalWidth || !holder.clientWidth) {
+    box.style.width = `${bw * 100}%`; box.style.height = `${bh * 100}%`;
+    return;
+  }
+  const scale = Math.min(holder.clientWidth / img.naturalWidth, holder.clientHeight / img.naturalHeight);
+  box.style.width = `${Math.round(bw * img.naturalWidth * scale)}px`;
+  box.style.height = `${Math.round(bh * img.naturalHeight * scale)}px`;
+}
+
 function stepper(active) {
   const steps = ["ENTER NAME", "CALIBRATE", "PLAY"];
   return steps.map((label, i) => {
@@ -610,6 +626,7 @@ function renderSniper() {
   $("#sn-alert-title").textContent = title;
   $("#sn-alert-text").textContent = text;
   $("#sn-box").classList.toggle("locked", !!aim?.in_box);
+  fitHitbox($("#v-sniper [data-stream]"), aim);
   $("#sn-offset").textContent = aim && num(aim.offset_px) ? `${(aim.part || "torso").toUpperCase()} ${Math.round(aim.offset_px)} px FROM CENTER` : "";
   segbar($("#sn-lockbar"), 20, Math.round(Math.min(1, lock / limit) * 20), (i) => (i >= 12 ? "hot" : ""));
   $("#sn-lock").textContent = `${lock.toFixed(1)} / ${limit.toFixed(1)} s`;
