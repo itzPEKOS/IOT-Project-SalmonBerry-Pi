@@ -126,10 +126,10 @@ def board_store(tmp_path):
                             "duration_s": duration, "shots": shots, "hits": hits, "misses": shots - hits,
                             "lives_left": lives_left})
     play("d1", "BERRY", "SALMON", "GAME_OVER", "hits", 21.4, 5, 3, 0)
-    play("d2", "SALMON", "BERRY", "WIN", "touch", 24.6, 4, 1, 2)
+    play("d2", "SALMON", "BERRY", "WIN", "survived", 60.0, 4, 1, 2)
     play("d3", "NONG", "KAOPOD", "GAME_OVER", "hits", 18.9, 4, 3, 0)
-    play("d4", "KAOPOD", "SALMON", "WIN", "touch", 16.9, 2, 0, 3)
-    play("d5", "BERRY", "KAOPOD", "GAME_OVER", "timeout", 60.0, 6, 2, 1)
+    play("d4", "KAOPOD", "SALMON", "WIN", "survived", 60.0, 2, 0, 3)
+    play("d5", "BERRY", "KAOPOD", "GAME_OVER", "hits", 44.0, 6, 3, 0)
     store.start_round("g1", rid["BERRY"], "rlgl")
     store.finish_round({"round_id": "g1", "mode": "rlgl", "result": "WIN", "reason": "touch", "duration_s": 9.0})
     return store
@@ -139,16 +139,18 @@ def test_top_snipers_rank_by_accuracy_then_fastest_ko(tmp_path):
     store = board_store(tmp_path)
     ranking = store.sniper_ranking()
     assert [(r["rank"], r["player"], r["accuracy"], r["best_ko_s"], r["rounds"], r["wins"]) for r in ranking] == [
-        (1, "KAOPOD", 0.5, 18.9, 2, 2), (2, "SALMON", 0.429, 21.4, 2, 1), (3, "BERRY", 0.25, None, 1, 0)]
+        (1, "KAOPOD", 0.6, 18.9, 2, 2), (2, "SALMON", 0.429, 21.4, 2, 1), (3, "BERRY", 0.25, None, 1, 0)]
     assert store.sniper_stats("salmon") == {"name": "SALMON", "rounds_played": 2, "wins": 1, "accuracy": 0.429,
                                             "best_ko_s": 21.4, "rank": 2}
     assert store.sniper_stats("nong")["rank"] is None
 
 
-def test_top_runners_are_the_fastest_escapes_with_lives_left(tmp_path):
+def test_top_runners_keep_the_most_lives_then_survive_longest(tmp_path):
     store = board_store(tmp_path)
-    assert [(r["rank"], r["player"], r["duration_s"], r["lives_left"]) for r in store.runner_ranking()] == [
-        (1, "KAOPOD", 16.9, 3), (2, "SALMON", 24.6, 2)]
+    assert [(r["rank"], r["player"], r["lives_left"], r["duration_s"], r["survived"], r["rounds"], r["wins"])
+            for r in store.runner_ranking()] == [
+        (1, "KAOPOD", 3, 60.0, True, 1, 1), (2, "SALMON", 2, 60.0, True, 1, 1),
+        (3, "BERRY", 0, 44.0, False, 2, 0), (4, "NONG", 0, 18.9, False, 1, 0)]
 
 
 def test_recent_duels_name_the_winner_and_the_summary_counts_only_sniper_rounds(tmp_path):
@@ -158,14 +160,14 @@ def test_recent_duels_name_the_winner_and_the_summary_counts_only_sniper_rounds(
         ("d5", "BERRY", "KAOPOD", "sniper"), ("d4", "KAOPOD", "SALMON", "runner"), ("d3", "NONG", "KAOPOD", "sniper")]
     summary = store.sniper_summary()
     assert (summary["duels"], summary["players"], summary["sniper_wins"], summary["sniper_win_rate"],
-            summary["accuracy"]) == (5, 4, 3, 0.6, round(9 / 21, 3))
-    assert summary["best_escape"] == {"number": 4, "player": "KAOPOD", "duration_s": 16.9}
+            summary["accuracy"]) == (5, 4, 3, 0.6, round(10 / 21, 3))
+    assert summary["best_runner"] == {"number": 4, "player": "KAOPOD", "lives_left": 3}
 
 
 def test_an_empty_sniper_board(tmp_path):
     board = Store(None).sniper_board()
     assert board == {"summary": {"duels": 0, "players": 0, "sniper_wins": 0, "sniper_win_rate": None,
-                                 "accuracy": None, "shots": 0, "hits": 0, "best_escape": None},
+                                 "accuracy": None, "shots": 0, "hits": 0, "best_runner": None},
                      "runners": [], "snipers": [], "duels": []}
 
 

@@ -52,6 +52,7 @@ def parse_args(env):
     p.add_argument("--transition", type=float, default=1.5, help="วินาทีที่กล้องหัน (ยังไม่จับ)")
     p.add_argument("--limit", type=float, default=30.0, help="เวลาเล่นต่อรอบของเกม red light (วินาที)")
     p.add_argument("--sniper-limit", type=float, default=60.0, help="เวลาเล่นต่อรอบของโหมด sniper (วินาที)")
+    p.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาทีถึงจะ lock ยิงโดนได้")
     p.add_argument("--auto-fire", action="store_true",
                    help="sniper: โดนเองเมื่อลำตัวอยู่ในกรอบครบเวลา ไม่ต้องกดปุ่มยิง (แบบเดิม)")
     p.add_argument("--auto-lights", action="store_true",
@@ -88,7 +89,8 @@ class Runner:
         self.running = True
         self.last_state = None
         config = Config(calib_s=args.calib, green_s=tuple(args.green), red_s=tuple(args.red),
-                        transition_s=args.transition, limit_s=args.limit, sniper_limit_s=args.sniper_limit, imu_acc_g=args.imu_acc,
+                        transition_s=args.transition, limit_s=args.limit, sniper_limit_s=args.sniper_limit,
+                        lock_limit_s=args.lock_limit, imu_acc_g=args.imu_acc,
                         imu_gyro_dps=args.imu_gyro, intro_s=args.intro, count_s=args.count,
                         sensors=() if args.skip_checks else args.sensors,
                         require=() if args.skip_checks else Config.require,
@@ -227,7 +229,7 @@ class Runner:
             if c.judge == ("camera",):
                 mode.append("ตัดสินจากกล้องอย่างเดียว")
             mode.append(f"เช็ก sensor: {', '.join(c.sensors) or 'ไม่เช็ก'}")
-            mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ")
+            mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ (lock {c.lock_limit_s:g} วิ)")
             say(" | ".join(mode))
         try:
             while self.running:

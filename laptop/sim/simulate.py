@@ -28,7 +28,7 @@ import paho.mqtt.client as mqtt
 DEVICES = ["wrist-01", "station-01", "gateway-01"]
 SCENARIOS = {"rlgl": ["win", "camera", "imu", "timeout"], "sniper": ["win", "hits", "timeout"]}
 BODY_PARTS = ["head", "left_arm", "right_arm", "torso", "left_leg", "right_leg"]
-SNIPER_LIVES, LOCK_LIMIT_S = 3, 1.0
+SNIPER_LIVES, LOCK_LIMIT_S = 3, 0.5  # lock 0.5 วิ ตามค่าเริ่มต้นของ game engine
 
 
 def load_env():
@@ -216,7 +216,7 @@ class Round:
         if plan == "stay":
             in_box = random.random() < 0.85
         else:
-            in_box = random.random() < 0.45
+            in_box = random.random() < 0.2
         self.lock_s = round(self.lock_s + step_s, 2) if in_box else max(0.0, round(self.lock_s - step_s * 2, 2))
         hit = self.lock_s >= LOCK_LIMIT_S
         early = not hit and ((in_box and self.lock_s >= 0.3 and random.random() < 0.05) or random.random() < 0.004)
@@ -287,6 +287,7 @@ class Round:
         self.camera("player", 90)
         started = self.calibrate()
         self.set_state("SNIPER")
+        # sniper: ไม่มีการแตะเส้นชัย, runner รอดจนหมดเวลา = ชนะ (win / timeout), โดนครบ 3 = sniper ชนะ (hits)
         plan = {"win": ["dodge", "stay", "dodge"], "hits": ["stay"] * SNIPER_LIVES, "timeout": ["dodge"]}
         outcome = None
         for leg in plan[self.scenario]:
@@ -301,14 +302,13 @@ class Round:
             if leg == "stay" and not hit:  # ยังไม่โดน ยืนต่อจนโดน
                 self.run_for(3, sniper="stay")
         if outcome is None:
-            if self.scenario == "win":
-                self.run_for(2, sniper="dodge")
-                self.distance = 48.0
-                self.d.send("gateway-01", "rlgl/gateway/finish", {"touched": 1, "round_id": self.round_id}, qos=1)
-                outcome = ("WIN", "touch")
+            while self.lives > 0 and self.elapsed < self.limit - 0.01:
+                self.run_for(self.limit - self.elapsed, sniper="dodge")  # หลบจนหมดเวลา (ยังโดนได้ระหว่างนี้)
+            if self.lives <= 0:
+                outcome = ("GAME_OVER", "hits")
             else:
                 self.elapsed = self.limit
-                outcome = ("GAME_OVER", "timeout")
+                outcome = ("WIN", "survived")
         result, reason = outcome
         return self.finish(started, result, reason, result,
                            {"hits": self.hits, "dodges": self.dodges, "shots": self.shots, "misses": self.misses,

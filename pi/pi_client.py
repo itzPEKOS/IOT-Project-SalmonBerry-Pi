@@ -229,7 +229,7 @@ class SniperAim:
     TORSO = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder", "l_hip", "r_hip")]
     HEAD = [JOINTS.index(n) for n in ("nose", "l_eye", "r_eye", "l_ear", "r_ear")]
 
-    def __init__(self, box_w=0.22, box_h=0.34, limit=1.0, grace=0.25, rate_hz=10.0, min_conf=0.5):
+    def __init__(self, box_w=0.22, box_h=0.34, limit=0.5, grace=0.25, rate_hz=10.0, min_conf=0.5):
         self.box_w, self.box_h, self.limit, self.grace = box_w, box_h, limit, grace
         self.period, self.min_conf = 1.0 / rate_hz, min_conf
         self.reset()
@@ -356,8 +356,8 @@ class SimGame:
                 self.lives = self.max_lives
                 self._set("SNIPER", self.sniper_s)
             elif self.state == "SNIPER":
-                self.result = {"result": "GAME_OVER", "cause": "timeout", "reason": "timeout"}
-                self._set("GAME_OVER", self.over)
+                self.result = {"result": "WIN", "cause": "survived", "reason": "survived"}  # runner รอดครบเวลา
+                self._set("WIN", self.over)
             elif self.state in self.NEXT:
                 nxt = self.NEXT[self.state]
                 self._set(nxt, self.DUR[nxt])
@@ -1095,7 +1095,7 @@ def main():
     ap.add_argument("--sim-mode", choices=["rlgl", "sniper"], default="rlgl", help="(--sim) เกมไหน")
     ap.add_argument("--box-w", type=float, default=0.22, help="sniper: ความกว้าง hit box (สัดส่วนของภาพ ต้องตรงกับหน้าเว็บ)")
     ap.add_argument("--box-h", type=float, default=0.34, help="sniper: ความสูง hit box (สัดส่วนของภาพ)")
-    ap.add_argument("--lock-limit", type=float, default=1.0, help="sniper: อยู่ในกรอบกี่วินาที = โดนยิง")
+    ap.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาที = lock (ยิงโดนได้)")
     ap.add_argument("--stream-box", action="store_true", help="sniper: วาดแถบสถานะ + hit box ลงภาพสดด้วย (ปกติหน้าเว็บวาดเอง)")
     ap.add_argument("--calib", type=float, default=5.0, help="(--sim) วินาทีที่ให้ยืนนิ่งตอนเริ่ม")
     ap.add_argument("--backend", default=os.environ.get("RLGL_BACKEND"),

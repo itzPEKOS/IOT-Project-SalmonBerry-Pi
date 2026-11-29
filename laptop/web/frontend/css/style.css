@@ -363,7 +363,6 @@ table.history td.cause.lose { color: var(--red); }
 
 /* กล้องติดกลับหัว: backend ตั้ง RLGL_STREAM_ROTATE=180 */
 .rot180 [data-stream] img, .rot180 #d-video, .rot180 #modal-video { transform: rotate(180deg); }
-<<<<<<< HEAD
 
 /* ---------- AI Insights ---------- */
 .insights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
@@ -372,8 +371,6 @@ table.history td.cause.lose { color: var(--red); }
 .insight-card .ic-text { font-size: 16px; line-height: 1.4; }
 .badge-source { display: inline-block; padding: 5px 9px; border: 3px solid var(--border-dark); font-family: var(--pixel); font-size: 10px; background: var(--bg-panel-alt); color: var(--cyan); letter-spacing: 1px; white-space: nowrap; }
 .badge-source.gemini { background: var(--cyan); color: var(--inverse); }
-||||||| 13edfdf
-=======
 
 /* ===================== โหมด sniper สองคน (design: Figma "Sniper — …") ===================== */
 .setup-block { display: flex; flex-direction: column; gap: 18px; }
@@ -446,6 +443,7 @@ table.history td.cause.lose { color: var(--red); }
 .shot-track .mlabel.hit { color: var(--red); }
 .shot-track .end { position: absolute; top: 14px; width: 4px; height: 38px; background: var(--yellow); }
 .shot-track .end span { position: absolute; left: 10px; top: 48px; font-family: var(--pixel); font-size: 10px; color: var(--yellow); white-space: nowrap; }
+.shot-track .end.right span { left: auto; right: 10px; }
 .shot-track .empty { padding: 18px; }
 
 /* replay แบบ sniper: เลนเวลา + รายการนัด */
@@ -528,4 +526,34 @@ table.history td.cause.lose { color: var(--red); }
   .stat-cards { grid-template-columns: 1fr 1fr; }
   .vs-badge, .vs-mid { justify-self: center; padding: 10px 18px; }
 }
->>>>>>> 3eee6ee25028e30ee6409d3a0101ef67b32d4b26
+
+/* ===================== หน้าเลือกเกม + ใส่ชื่อ (Figma "Setup — Choose Game") ===================== */
+.game-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.game-card { display: flex; align-items: center; gap: 22px; padding: 20px 26px; cursor: pointer; text-align: left; color: var(--muted);
+  background: var(--bg-inset); border: 4px solid var(--border-light); font: inherit; }
+.game-card:hover { border-color: var(--muted); }
+.game-card.active { color: var(--text); background: var(--bg-panel-alt); border: 6px solid var(--yellow); box-shadow: var(--shadow-l); padding: 18px 24px; }
+.game-icon { flex: none; width: 104px; height: 104px; display: flex; align-items: center; justify-content: center; background: var(--bg-base); border: 4px solid var(--border-dark); }
+.game-card:not(.active) .game-icon { opacity: .55; }
+.game-card.active[data-mode="rlgl"] .game-icon { border-color: var(--green); }
+.game-card.active[data-mode="sniper"] .game-icon { border-color: var(--red); }
+.game-text { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
+.game-text b { font-family: var(--pixel); font-weight: normal; font-size: clamp(16px, 1.7vw, 24px); line-height: 1.4; letter-spacing: 1px; }
+.game-tag { font-style: normal; padding: 6px 10px; font-family: var(--pixel); font-size: 11px; letter-spacing: 1px; color: var(--inverse); background: var(--border-light); }
+.game-card.active .game-tag.green { background: var(--green); } .game-card.active .game-tag.red { background: var(--red); }
+.game-card .radio { flex: none; width: 40px; height: 40px; border: 4px solid var(--border-light); background: var(--bg-base); display: flex; align-items: center; justify-content: center; }
+.game-card.active .radio { background: var(--yellow); border-color: var(--border-dark); }
+.game-card.active .radio::after { content: "✓"; color: var(--inverse); font-family: var(--pixel); font-size: 20px; }
+.light.tiny { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.light.tiny i { width: 26px; height: 20px; }
+.names-panel { display: flex; flex-direction: column; gap: 20px; padding: 26px 28px; }
+.name-card { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; background: var(--bg-inset); border: 4px solid var(--yellow); min-width: 0; }
+.name-card.cyan { border-color: var(--cyan); } .name-card.red { border-color: var(--red); }
+.name-card .name-input { background: var(--bg-base); padding: 14px 18px; }
+.name-card .chip-btn { font-size: 18px; padding: 6px 10px; }
+.duel-row .vs-badge { align-self: center; }
+.names-panel .actions .spacer { flex: 1; }
+.setup-msg { color: var(--yellow); font-size: 15px; }
+.device-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 18px 24px; }
+.device-row .chips { flex: 1; }
+@media (max-width: 1100px) { .game-picker { grid-template-columns: 1fr; } }

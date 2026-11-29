@@ -57,7 +57,8 @@ test("a finish button appears only when the touch sensor is not working", () => 
   const cmds = (touchOk) => controlsFor({ state: "GREEN_LIGHT", mode: "rlgl", touchOk }).map((b) => b.cmd);
   assert.deepEqual(cmds(true), ["start", "abort"]);
   assert.deepEqual(cmds(false), ["start", "touch", "abort"]);
-  assert.deepEqual(controlsFor({ state: "SNIPER", mode: "sniper", touchOk: false }).map((b) => b.cmd), ["fire", "touch", "abort"]);
+  // sniper ไม่มีการแตะเส้นชัย จึงไม่มีปุ่ม FINISH แม้ sensor ใช้ไม่ได้
+  assert.deepEqual(controlsFor({ state: "SNIPER", mode: "sniper", touchOk: false }).map((b) => b.cmd), ["fire", "abort"]);
 });
 
 test("calibrate, a failed check and ready all show the calibrate screen", () => {
@@ -330,7 +331,7 @@ test("sniper rounds list each hit", () => {
   assert.deepEqual(rows.map((r) => [r.t, r.kind, r.title]), [
     [0, "start", "Start"],
     [4.2, "bad", "Hit 1 - 2 lives left"],
-    [9, "ok", "Runner reached the finish"],
+    [9, "ok", "Runner survived"],
   ]);
 });
 
@@ -351,11 +352,18 @@ test("a K.O. names the sniper as the winner", () => {
   assert.equal(out.sniperStatus, "3 hits in 00:21.4");
 });
 
-test("an escape names the runner as the winner", () => {
-  const out = duelOutcome({ player: "BERRY", sniper: "SALMON", result: "WIN", reason: "touch", duration_s: 24.6, lives_left: 2, hits: 1 });
+test("surviving until the time runs out names the runner as the winner", () => {
+  const out = duelOutcome({ player: "BERRY", sniper: "SALMON", result: "WIN", reason: "survived", duration_s: 60, limit_s: 60, lives_left: 2, hits: 1 });
   assert.equal(out.winner, "runner");
-  assert.equal(out.reason, "BERRY touched the finish at 00:24.6 with 2 lives left");
+  assert.equal(out.reason, "BERRY survived 60 s with 2 lives left");
+  assert.equal(out.runnerStatus, "SURVIVED · 2 lives left");
   assert.equal(out.sniperStatus, "Only 1 / 3 hits");
+});
+
+test("old rounds won by touching the finish keep their wording", () => {
+  const out = duelOutcome({ player: "BERRY", sniper: "SALMON", result: "WIN", reason: "touch", duration_s: 24.6, lives_left: 2, hits: 1 });
+  assert.equal(out.reason, "BERRY touched the finish at 00:24.6 with 2 lives left");
+  assert.equal(causeText({ mode: "sniper", result: "WIN", reason: "survived", hits: 1 }), "Runner survived · 1 hit taken");
 });
 
 test("a time out is a sniper win and guests get role names", () => {

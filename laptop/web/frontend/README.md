@@ -19,7 +19,7 @@ frontend/
 
 | แท็บ | หน้า | แสดงเมื่อ |
 |---|---|---|
-| LIVE GAME | ใส่ชื่อ + เลือกโหมด (RED LIGHT / SNIPER) · โหมด sniper ใส่ชื่อ runner + sniper และกด SWAP ROLES ได้ | `IDLE` หรือยังไม่มีรอบ |
+| LIVE GAME | เลือกเกมด้วยการ์ด 2 ใบ (RED LIGHT · 1 PLAYER / SNIPER · 2 PLAYERS) แล้วใส่ชื่อ (ไม่มีคำอธิบาย) · sniper ใส่ชื่อ runner + sniper และกด SWAP ได้ | `IDLE` หรือยังไม่มีรอบ |
 | | Calibrate | `CALIBRATE` |
 | | ไฟเขียว / เหลือง / แดง | `GREEN_LIGHT`, `TRANSITION`, `RED_LIGHT` |
 | | Sniper scope (ปุ่ม FIRE / SPACE บนจอผู้เล่น) | `SNIPER` |

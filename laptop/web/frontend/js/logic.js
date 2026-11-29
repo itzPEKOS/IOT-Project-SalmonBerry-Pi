@@ -84,8 +84,8 @@ export function controlsFor({ state, mode, touchOk }) {
       return [{ cmd: "start", label: "TURNING RED…", kind: "red", disabled: true }, ...finish, abort];
     case "RED_LIGHT":
       return [{ cmd: "start", label: "GREEN LIGHT", kind: "green", key: "space" }, ...finish, abort];
-    case "SNIPER":
-      return [{ cmd: "fire", label: "FIRE ✕", kind: "red", key: "space" }, ...finish, abort];
+    case "SNIPER":  // sniper ไม่มีการแตะเส้นชัย: รอดจนหมดเวลา = runner ชนะ
+      return [{ cmd: "fire", label: "FIRE ✕", kind: "red", key: "space" }, abort];
     default:
       return [];
   }
@@ -106,7 +106,8 @@ export function causeText(round) {
     const sniper = round.sniper ? ` ${round.sniper}` : "";
     if (result === "WIN") {
       const hits = round.hits ?? 0;
-      return `Runner touched the finish · ${hits === 0 ? "no hits" : hits === 1 ? "1 hit taken" : `${hits} hits taken`}`;
+      const how = reason === "touch" ? "Runner touched the finish" : "Runner survived";
+      return `${how} · ${hits === 0 ? "no hits" : hits === 1 ? "1 hit taken" : `${hits} hits taken`}`;
     }
     if (reason === "hits") return `Sniper${sniper} hit the runner ${round.hits ?? SNIPER_LIVES} times`;
     if (reason === "timeout") return "Time out · the runner did not reach the finish";
@@ -268,7 +269,7 @@ export function whatHappened(timeline, trackCm) {
   if (result && timeline.end !== null) {
     const sniper = timeline.mode === "sniper";
     if (result.result === "WIN") {
-      rows.push({ t: timeline.end, kind: "ok", title: sniper ? "Runner reached the finish" : "Touched the finish",
+      rows.push({ t: timeline.end, kind: "ok", title: sniper ? "Runner survived" : "Touched the finish",
         detail: causeText({ ...result, mode: timeline.mode }) });
     } else if (result.result === "GAME_OVER") {
       const title = caughtOnRed ? "Caught" : result.reason === "timeout" ? "Time out" : "Game over";
@@ -307,10 +308,14 @@ export function duelOutcome(round) {
   const { hits } = shotStats(round);
   const time = clock(round.duration_s);
   if (winner === "runner") {
+    // รอบเก่า (reason touch) runner ชนะด้วยการแตะเส้นชัย, ตอนนี้ runner ชนะเมื่อรอดจนหมดเวลา
+    const touched = round.reason === "touch";
     return {
       winner, runner, sniper,
-      reason: `${runner} touched the finish at ${time}${lives !== null ? ` with ${lifeWord(lives)} left` : ""}`,
-      runnerStatus: `ESCAPED at ${time}`,
+      reason: touched
+        ? `${runner} touched the finish at ${time}${lives !== null ? ` with ${lifeWord(lives)} left` : ""}`
+        : `${runner} survived ${Math.round(limit)} s${lives !== null ? ` with ${lifeWord(lives)} left` : ""}`,
+      runnerStatus: touched ? `ESCAPED at ${time}` : `SURVIVED${lives !== null ? ` · ${lifeWord(lives)} left` : ""}`,
       sniperStatus: `Only ${hits ?? 0} / ${SNIPER_LIVES} hits`,
     };
   }

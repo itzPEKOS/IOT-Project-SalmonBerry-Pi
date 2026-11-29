@@ -334,7 +334,7 @@ class Store:
                 "new_record": new_record, "beaten": beaten}
 
     # ---------- โหมด sniper (สองคน) ----------
-    # sniper ชนะ = runner แพ้ (ยิงครบหรือหมดเวลา), runner ชนะ = แตะเส้นชัยทัน
+    # sniper ชนะ = ยิงโดนครบ 3 ชีวิต (GAME_OVER), runner ชนะ = รอดจนหมดเวลา (WIN)
 
     def _snipers(self):
         rows = self._all(
@@ -357,12 +357,24 @@ class Store:
                 for row in self._snipers()[:limit]]
 
     def runner_ranking(self, limit=5):
-        """TOP RUNNERS: เวลาแตะเส้นชัยที่เร็วที่สุดในโหมด sniper พร้อมชีวิตที่เหลือในรอบนั้น"""
-        entries = self._ranking(mode="sniper")[:limit]
-        for entry in entries:
-            row = self._one("SELECT lives_left FROM rounds WHERE round_id = ?", entry["round_id"])
-            entry["lives_left"] = row["lives_left"] if row else None
-        return entries
+        """TOP RUNNERS: รอบที่ดีที่สุดของแต่ละคน = ชีวิตเหลือมากที่สุด แล้วรอดได้นานที่สุด (ทำได้ก่อนอยู่บน)"""
+        rows = self._all(
+            "SELECT p.name AS player, r.round_id, r.result, r.duration_s, COALESCE(r.lives_left, 0) AS lives_left, "
+            "r.ended_at FROM rounds r JOIN players p ON p.id = r.player_id "
+            f"WHERE {SNIPER_DONE} ORDER BY r.ended_at, r.id")
+        best, counts = {}, {}
+        key = lambda r: (r["lives_left"], r["duration_s"] or 0)
+        for row in rows:
+            c = counts.setdefault(row["player"], [0, 0])
+            c[0] += 1
+            c[1] += row["result"] == "WIN"
+            if row["player"] not in best or key(row) > key(best[row["player"]]):
+                best[row["player"]] = row
+        ordered = sorted(best.values(), key=lambda r: (-r["lives_left"], -(r["duration_s"] or 0), r["ended_at"] or 0))
+        return [{"rank": i, "player": r["player"], "lives_left": r["lives_left"], "duration_s": r["duration_s"],
+                 "survived": r["result"] == "WIN", "round_id": r["round_id"],
+                 "rounds": counts[r["player"]][0], "wins": counts[r["player"]][1]}
+                for i, r in enumerate(ordered[:limit], start=1)]
 
     def duels(self, limit=5):
         """รอบ sniper ล่าสุด: ใครเป็น runner ใครเป็น sniper ใครชนะ"""
@@ -385,15 +397,15 @@ class Store:
             " AND player_id IS NOT NULL UNION SELECT sniper_id FROM rounds r WHERE " + SNIPER_DONE +
             " AND sniper_id IS NOT NULL)")["n"]
         best = self._one(
-            "SELECT r.id AS number, p.name AS player, r.duration_s FROM rounds r "
+            "SELECT r.id AS number, p.name AS player, r.lives_left FROM rounds r "
             "LEFT JOIN players p ON p.id = r.player_id "
-            f"WHERE {SNIPER_DONE} AND r.result = 'WIN' AND r.duration_s IS NOT NULL "
-            "ORDER BY r.duration_s, r.ended_at LIMIT 1")
+            f"WHERE {SNIPER_DONE} AND r.result = 'WIN' "
+            "ORDER BY COALESCE(r.lives_left, 0) DESC, r.ended_at, r.id LIMIT 1")
         duels = totals["duels"]
         return {"duels": duels, "players": players, "sniper_wins": totals["sniper_wins"],
                 "sniper_win_rate": round(totals["sniper_wins"] / duels, 3) if duels else None,
                 "accuracy": round(totals["hits"] / totals["shots"], 3) if totals["shots"] else None,
-                "shots": totals["shots"], "hits": totals["hits"], "best_escape": best}
+                "shots": totals["shots"], "hits": totals["hits"], "best_runner": best}
 
     def sniper_board(self, limit=5):
         return {"summary": self.sniper_summary(), "runners": self.runner_ranking(limit),

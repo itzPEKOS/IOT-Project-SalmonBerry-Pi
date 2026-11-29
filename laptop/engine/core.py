@@ -7,9 +7,10 @@
 โหมด rlgl:   GREEN_LIGHT → TRANSITION → RED_LIGHT → GREEN_LIGHT … → WIN / GAME_OVER
              ค่าเริ่มต้น: คนคุมกดปุ่ม joystick เปลี่ยนไฟ (เขียว ─กด→ เตือน 1.5 วิ → แดง ─กด→ เขียว)
              lights="auto": สลับเองตามเวลาสุ่ม
-โหมด sniper: SNIPER → WIN / GAME_OVER (ผู้เล่น 2 คน: runner วิ่งไปแตะเส้นชัย, sniper เล็งและยิง · เวลา sniper_limit_s = 60 วิ)
+โหมด sniper: SNIPER → WIN / GAME_OVER (ผู้เล่น 2 คน: runner หลบ, sniper เล็งและยิง · เวลา sniper_limit_s = 60 วิ)
+             ไม่มีการแตะเส้นชัย: sniper ยิงโดนครบ 3 ชีวิต = GAME_OVER (sniper ชนะ), หมดเวลา = WIN (runner รอด)
              คนคุมเล็งกล้องด้วย joystick, Pi บอกว่าลำตัวอยู่ในกรอบนานแค่ไหน (lock_s) แล้วคนคุมกดปุ่มยิง:
-             lock ครบ lock_limit_s ตอนกด = โดน (−1 ชีวิต), ยังไม่ครบ = พลาด (sniper_fire=False = ยิงเองเมื่อ lock ครบ แบบเดิม)
+             lock ครบ lock_limit_s (0.5 วิ) ตอนกด = โดน (−1 ชีวิต), ยังไม่ครบ = พลาด (sniper_fire=False = ยิงเองเมื่อ lock ครบ)
 WIN / GAME_OVER ค้างจนรอบถัดไปเริ่ม ยกเลิกรอบ (ABORTED) แล้วกลับ IDLE ทันที
 
 เวลาทั้งหมดเป็นวินาทีจาก clock() (ค่าเริ่มต้น time.time) และรอบเดินด้วยการเรียก tick() ถี่ๆ (เช่น 20 ครั้ง/วินาที)
@@ -64,7 +65,7 @@ class Config:
     imu_samples: int = 2             # ต้องเกินติดกันกี่ค่า (ESP ส่ง 20 ค่า/วินาที)
     imu_grace_s: float = 0.3         # ไม่นับค่าข้อมือช่วงแรกของไฟแดง (ค่าที่วัดตอนหันกล้องอาจมาถึงช้า)
     lives: int = 3
-    lock_limit_s: float = 1.0        # sniper: อยู่ในกรอบครบเท่านี้ = lock (ถ้า Pi ไม่ส่ง lock_limit_s มา)
+    lock_limit_s: float = 0.5        # sniper: อยู่ในกรอบครบเท่านี้ = lock (engine ตัดสินเอง ไม่ใช้ lock_limit_s ที่ Pi ส่งมา)
     sniper_fire: bool = True         # sniper: True = lock ครบแล้วคนคุมต้องกดปุ่มยิง, False = โดนเองทันทีที่ lock ครบ
     fire_cooldown_s: float = 0.5     # sniper: ยิงสองนัดต้องห่างกันอย่างน้อยเท่านี้ (กดรัวไม่ได้)
     aim_fresh_s: float = 0.5         # sniper: ใช้ข้อมูลเล็งจาก Pi ที่ใหม่กว่านี้เท่านั้นตอนตัดสินว่ายิงโดนไหม
@@ -163,7 +164,9 @@ class Engine:
         elif topic == IMU:
             self._on_imu(payload, now)
         elif topic == FINISH:
-            if payload.get("touched") and self._same_round(payload) and self.state in PLAYING:
+            # sniper ไม่มีการแตะเส้นชัย: รอดจนหมดเวลา = ชนะ
+            if (payload.get("touched") and self._same_round(payload) and self.state in PLAYING
+                    and self.round_mode != "sniper"):
                 self.touched = True
         elif topic == AIM:
             self._on_aim(payload, now)
@@ -215,8 +218,9 @@ class Engine:
                 self.dodge_armed = True
 
     def _aim_limit(self, payload):
-        limit = payload.get("lock_limit_s")
-        return limit if _number(limit) and limit > 0 else self.c.lock_limit_s
+        """เวลาที่ต้องอยู่ในกรอบถึงจะ lock: engine เป็นคนกำหนด (Pi รุ่นเก่าส่ง lock_limit_s 1.0 มา ไม่ใช้ค่านั้น)
+        Pi นับ lock_s ต่อไปเรื่อย ๆ ระหว่างอยู่ในกรอบ จึงเทียบกับเกณฑ์ที่สั้นกว่าของ Pi ได้"""
+        return self.c.lock_limit_s
 
     def _on_aim(self, payload, now):
         if self.state != "SNIPER" or not self._same_round(payload) or self.lives <= 0:
@@ -434,6 +438,8 @@ class Engine:
             self._end("GAME_OVER", reason)
         elif self.state == "SNIPER" and self.lives <= 0:
             self._end("GAME_OVER", "hits")
+        elif self.state == "SNIPER" and now - self.play_t0 >= self._limit() - EPS:
+            self._end("WIN", "survived")  # runner รอดครบเวลา
         elif self.touched:
             if self.state == "RED_LIGHT":
                 self._end("GAME_OVER", "finish_during_red")
@@ -493,6 +499,7 @@ class Engine:
                 body.update(shots=self.shots, misses=self.misses, last_shot=self.last_shot)
             if self.shot_log:
                 body["last_shot_t"] = self.shot_log[-1]["t"]
+            body.update(lock_limit_s=self.c.lock_limit_s, fire_cooldown_s=self.c.fire_cooldown_s)
         if self.state == "COUNTDOWN":
             # หน้าเว็บใช้ starts_in_s คำนวณเวลาไฟเขียว: intro_s แรกเป็น animation แล้วนับ count_s ถอยหลัง
             body.update(starts_in_s=round(max(0.0, self.phase_end - now), 1), intro_s=self.c.intro_s,

@@ -624,16 +624,34 @@ def test_fast_wrist_moves_count_as_dodges_and_never_lose():
         engine.message(IMU, {"acc_peak": 0.9, "gyro_rms": 150})
         engine.message(IMU, {"acc_peak": 0.1, "gyro_rms": 5})
         run(engine, clock, 0.6)
-    engine.message(FINISH, {"touched": 1})
-    engine.tick()
+    engine.command("abort")
     body = result(out)
-    assert (body["result"], body["reason"], body["dodges"], body["hits"]) == ("WIN", "touch", 4, 0)
+    assert (body["dodges"], body["hits"]) == (4, 0)
 
 
-def test_the_sniper_clock_runs_out():
+def test_the_runner_wins_when_the_sniper_clock_runs_out():
     engine, clock, out, _ = sniper_round(sniper_limit_s=20.0)
     run(engine, clock, 20.1)
-    assert (result(out)["result"], result(out)["reason"]) == ("GAME_OVER", "timeout")
+    assert (result(out)["result"], result(out)["reason"]) == ("WIN", "survived")
+    assert engine.state == "WIN"
+
+
+def test_touching_the_finish_does_nothing_in_sniper():
+    engine, clock, out, round_id = sniper_round()
+    engine.message(FINISH, {"touched": 1, "round_id": round_id})
+    engine.command("touch")
+    run(engine, clock, 1.0)
+    assert engine.state == "SNIPER" and sent(out, RESULT) == []
+
+
+def test_half_a_second_in_the_box_is_enough_to_hit():
+    assert Config().lock_limit_s == 0.5
+    engine, clock, out, round_id = sniper_round()
+    # Pi รุ่นเก่าส่ง lock_limit_s 1.0 มา: engine ใช้เกณฑ์ของตัวเอง (0.5 วิ)
+    engine.message(AIM, {"round_id": round_id, "in_box": 1, "lock_s": 0.55, "lock_limit_s": 1.0})
+    press(engine)
+    body = sent(out, STATE)[-1]
+    assert (body["hits"], body["lives"], body["lock_limit_s"], body["fire_cooldown_s"]) == (1, 2, 0.5, 0.5)
 
 
 def test_sniper_rounds_last_60_seconds_and_red_light_keeps_its_own_limit():
@@ -644,7 +662,7 @@ def test_sniper_rounds_last_60_seconds_and_red_light_keeps_its_own_limit():
     run(engine, clock, 59.0)
     assert engine.state == "SNIPER"  # ยังไม่หมดเวลาแม้เกิน 30 วิของเกม red light
     run(engine, clock, 1.1)
-    assert (result(out)["reason"], result(out)["duration_s"], result(out)["limit_s"]) == ("timeout", 60.0, 60.0)
+    assert (result(out)["reason"], result(out)["duration_s"], result(out)["limit_s"]) == ("survived", 60.0, 60.0)
 
 
 def test_red_light_rounds_still_use_limit_s():
@@ -774,7 +792,7 @@ def test_fire_after_a_full_lock_hits_once_per_lock():
 
 def test_fire_before_the_lock_is_full_is_a_miss():
     engine, clock, out, round_id = sniper_round()
-    lock(engine, round_id, 0.6)
+    lock(engine, round_id, 0.3)
     press(engine)
     body = sent(out, STATE)[-1]
     assert (body["lives"], body["misses"]) == (3, 1)
