@@ -719,7 +719,7 @@ function renderHearts(section) {
 
 // ---- 4) sniper
 // ส่วนของตัวที่ crosshair แตะ (aim.part จาก Pi) ภาพเกม 2 กลับซ้าย-ขวา จึงไม่บอกว่าซ้ายหรือขวา
-function partName(part) {
+function aimPartName(part) {
   if (!part) return "";
   if (part === "head") return "HEAD";
   if (part === "torso") return "BODY";
@@ -741,8 +741,8 @@ function renderSniper() {
 
   let tag, alert, title, text;
   const armed = fireMode && aim && lock >= limit && aim.in_box;
-  const hitPart = partName(app.lastHitPart);
-  const aimPart = aim?.in_box ? partName(aim.part) : "";
+  const hitPart = aimPartName(app.lastHitPart);
+  const aimPart = aim?.in_box ? aimPartName(aim.part) : "";
   if (justHit) { tag = ["hit", "HIT! −1 LIFE"]; alert = "red"; title = hitPart ? `HIT! · ${hitPart}` : "HIT!"; text = fireMode ? "The sniper fired while you were locked on" : "You stayed in the crosshair too long"; }
   else if (armed) { tag = ["hit", "LOCKED · FIRE!"]; alert = "red"; title = aimPart ? `LOCKED · ${aimPart}` : "LOCKED ON!"; text = "The sniper can fire now · MOVE!"; }
   else if (justMiss) { tag = ["safe", "MISSED!"]; alert = "grey"; title = "MISSED!"; text = "The sniper fired too early · keep moving"; }
