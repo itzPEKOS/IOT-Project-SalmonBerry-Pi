@@ -7,7 +7,7 @@
 โหมด rlgl:   GREEN_LIGHT → TRANSITION → RED_LIGHT → GREEN_LIGHT … → WIN / GAME_OVER
              ค่าเริ่มต้น: คนคุมกดปุ่ม joystick เปลี่ยนไฟ (เขียว ─กด→ เตือน 1.5 วิ → แดง ─กด→ เขียว)
              lights="auto": สลับเองตามเวลาสุ่ม
-โหมด sniper: SNIPER → WIN / GAME_OVER
+โหมด sniper: SNIPER → WIN / GAME_OVER (ผู้เล่น 2 คน: runner วิ่งไปแตะเส้นชัย, sniper เล็งและยิง · เวลา sniper_limit_s = 60 วิ)
              คนคุมเล็งกล้องด้วย joystick, Pi บอกว่าลำตัวอยู่ในกรอบนานแค่ไหน (lock_s) แล้วคนคุมกดปุ่มยิง:
              lock ครบ lock_limit_s ตอนกด = โดน (−1 ชีวิต), ยังไม่ครบ = พลาด (sniper_fire=False = ยิงเองเมื่อ lock ครบ แบบเดิม)
 WIN / GAME_OVER ค้างจนรอบถัดไปเริ่ม ยกเลิกรอบ (ABORTED) แล้วกลับ IDLE ทันที
@@ -57,7 +57,8 @@ class Config:
     green_s: tuple = (3.0, 6.0)      # สุ่มความยาวไฟเขียวในช่วงนี้ (ผู้เล่นเดาจังหวะไม่ได้)
     transition_s: float = 1.5        # กล้องหัน = ช่วงผ่อนผัน ยังไม่จับ
     red_s: tuple = (3.0, 5.0)
-    limit_s: float = 30.0            # เวลาเล่นทั้งรอบ นับจากไฟเขียวแรก (sniper: จากเริ่ม SNIPER)
+    limit_s: float = 30.0            # เวลาเล่นทั้งรอบ นับจากไฟเขียวแรก (เกม red light)
+    sniper_limit_s: float = 60.0     # เวลาเล่นของโหมด sniper นับจากเริ่ม SNIPER
     imu_acc_g: float = 0.3           # ไฟแดง: acc_peak เกินนี้ = ขยับ
     imu_gyro_dps: float = 50.0       # ไฟแดง: gyro_rms เกินนี้ = ขยับ
     imu_samples: int = 2             # ต้องเกินติดกันกี่ค่า (ESP ส่ง 20 ค่า/วินาที)
@@ -124,6 +125,7 @@ class Engine:
         self.lives, self.hits, self.dodges = self.c.lives, 0, 0
         self.locked = False     # ยิงโดนแล้วต้องรอผู้เล่นหลุดกรอบก่อน (lock_s < limit) ถึงจะโดนนัดถัดไปได้
         self.shots, self.misses = 0, 0
+        self.shot_log = []      # ทุกนัดที่ยิง [{"n", "t" (วินาทีจากเริ่มเล่น), "hit", "lock_s"}] ใช้วาด replay
         self.last_shot, self.last_fire = None, None
         self.aim, self.aim_at = None, None
         self.last_dodge = None
@@ -220,6 +222,7 @@ class Engine:
         if self.state != "SNIPER" or not self._same_round(payload) or self.lives <= 0:
             return
         if payload.get("event") == "hit":
+            self._log_shot(True, payload.get("lock_s"))
             self._hit()
             return
         self.aim, self.aim_at = payload, now
@@ -231,6 +234,7 @@ class Engine:
             self.locked = False  # หลุดกรอบแล้ว → นัดถัดไปโดนได้อีก
         elif not self.c.sniper_fire and not self.locked:
             self.locked = True
+            self._log_shot(True, lock_s)
             self._hit()
 
     def _fire(self):
@@ -248,6 +252,7 @@ class Engine:
         fresh = aim is not None and now - self.aim_at <= self.c.aim_fresh_s + EPS
         armed = (fresh and aim.get("in_box") and _number(aim.get("lock_s"))
                  and aim["lock_s"] >= self._aim_limit(aim) - EPS and not self.locked)
+        self._log_shot(bool(armed), aim.get("lock_s") if fresh else 0.0)
         if armed:
             self.locked = True
             self.last_shot = "hit"
@@ -257,6 +262,11 @@ class Engine:
             self.last_shot = "miss"
             self._send_state()  # ส่งทันทีให้หน้าเว็บขึ้น MISS
         return True, self.last_shot
+
+    def _log_shot(self, hit, lock_s):
+        t = round(self.clock() - self.play_t0, 1) if self.play_t0 is not None else 0.0
+        lock = round(lock_s, 2) if _number(lock_s) else None
+        self.shot_log.append({"n": len(self.shot_log) + 1, "t": t, "hit": int(hit), "lock_s": lock})
 
     def _hit(self):
         self.hits += 1
@@ -429,7 +439,7 @@ class Engine:
                 self._end("GAME_OVER", "finish_during_red")
             else:
                 self._end("WIN", "touch")
-        elif self.play_t0 is not None and now - self.play_t0 >= self.c.limit_s - EPS:
+        elif self.play_t0 is not None and now - self.play_t0 >= self._limit() - EPS:
             self._end("GAME_OVER", "timeout")
         else:
             return False
@@ -458,23 +468,31 @@ class Engine:
         elif self.state == "RED_LIGHT":
             self._set("GREEN_LIGHT", self.rng.uniform(*self.c.green_s))
 
+    def _limit(self):
+        """เวลาเล่นของรอบนี้: sniper ใช้ sniper_limit_s, red light ใช้ limit_s"""
+        mode = self.round_mode if self.round_id else self.mode
+        return self.c.sniper_limit_s if mode == "sniper" else self.c.limit_s
+
     def _elapsed(self):
         if self.ended_elapsed is not None:
             return self.ended_elapsed
         if self.play_t0 is None:
             return 0.0
-        return min(self.clock() - self.play_t0, self.c.limit_s)
+        return min(self.clock() - self.play_t0, self._limit())
 
     # ---------- ข้อความออก ----------
 
     def _send_state(self, **extra):
         now = self.clock()
         body = {"round_id": self.round_id, "mode": self.round_mode if self.round_id else self.mode,
-                "state": self.state, "remaining_s": max(0, round(self.c.limit_s - self._elapsed()))}
+                "state": self.state, "remaining_s": max(0, round(self._limit() - self._elapsed())),
+                "limit_s": self._limit()}
         if self.round_id and self.round_mode == "sniper":
             body.update(lives=self.lives, hits=self.hits, dodges=self.dodges)
             if self.c.sniper_fire:
                 body.update(shots=self.shots, misses=self.misses, last_shot=self.last_shot)
+            if self.shot_log:
+                body["last_shot_t"] = self.shot_log[-1]["t"]
         if self.state == "COUNTDOWN":
             # หน้าเว็บใช้ starts_in_s คำนวณเวลาไฟเขียว: intro_s แรกเป็น animation แล้วนับ count_s ถอยหลัง
             body.update(starts_in_s=round(max(0.0, self.phase_end - now), 1), intro_s=self.c.intro_s,
@@ -517,9 +535,9 @@ class Engine:
             if _number(score):
                 body["caught_score_ratio"] = body["score"] = round(score, 2)
         if self.round_mode == "sniper":
-            body.update(hits=self.hits, dodges=self.dodges)
-            if self.c.sniper_fire:
-                body.update(shots=self.shots, misses=self.misses)
+            body.update(hits=self.hits, dodges=self.dodges, lives_left=self.lives, limit_s=self._limit(),
+                        shots=self.shots if self.c.sniper_fire else len(self.shot_log),
+                        misses=self.misses, shot_log=list(self.shot_log))
         # ส่งผลก่อน state สุดท้าย: pi_client.py อ่านผลล่าสุดตอนได้ state GAME_OVER / WIN
         self.publish(RESULT, body, qos=1)
         self.phase_end = None

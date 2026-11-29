@@ -318,7 +318,7 @@ class SimGame:
     DUR = {"GREEN_LIGHT": 4.0, "TRANSITION": 1.5, "RED_LIGHT": 4.0}
     NEXT = {"CALIBRATE": "GREEN_LIGHT", "GREEN_LIGHT": "TRANSITION", "TRANSITION": "RED_LIGHT"}
 
-    def __init__(self, calib, win_after=3, over=4.0, mode="rlgl", sniper_s=30.0, lives=3):
+    def __init__(self, calib, win_after=3, over=4.0, mode="rlgl", sniper_s=60.0, lives=3):
         self.calib, self.win_after, self.over = calib, win_after, over
         self.mode, self.sniper_s, self.max_lives = mode, sniper_s, lives
         self.lives = lives

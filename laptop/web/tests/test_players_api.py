@@ -34,11 +34,11 @@ def detail(client, round_id="r1"):
 def test_choosing_a_name_returns_the_welcome_back_numbers(tmp_path):
     client, _ = make(tmp_path)
     with client:
-        assert client.get("/api/session").json() == {"player": None, "next_round_number": 1, "mode": "rlgl"}
+        assert client.get("/api/session").json() == {"player": None, "sniper": None, "next_round_number": 1, "mode": "rlgl"}
         body = choose(client, "berry").json()
         assert body == {"player": {"name": "BERRY", "rounds_played": 0, "wins": 0,
                                    "best_s": None, "rank": None},
-                        "next_round_number": 1, "mode": "rlgl"}
+                        "sniper": None, "next_round_number": 1, "mode": "rlgl"}
         play(client)
         again = client.get("/api/session").json()
         assert (again["player"]["rounds_played"], again["player"]["rank"], again["next_round_number"]) == (1, 1, 2)

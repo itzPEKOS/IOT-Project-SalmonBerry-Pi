@@ -7,6 +7,7 @@
     python -m engine --sensors camera,imu   บังคับ IMU ด้วย (ค่าเริ่มต้นบังคับแค่กล้อง ตัวอื่นใช้ไม่ได้ก็ยังเล่นต่อ)
     python -m engine --camera-only     ทดสอบกล้อง: ใช้กล้องตัดสินอย่างเดียว ไม่ต้องรอข้อมือ
     python -m engine --auto-lights     ไฟสลับเองตามเวลาสุ่ม (ไม่ต้องกดปุ่มเปลี่ยนไฟ)
+    python -m engine --sniper-limit 90 sniper: เวลาเล่นต่อรอบ (ค่าเริ่มต้น 60 วิ, red light ใช้ --limit 30)
     python -m engine --auto-fire       sniper: โดนเองทันทีที่ lock ครบ (ค่าเริ่มต้น: lock ครบแล้วกดปุ่ม joystick ยิง)
 
 คำสั่งในหน้าต่างนี้: Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / ระหว่างเล่น: สลับไฟ, sniper: ยิง), f = ยิง (sniper), a = ยกเลิกรอบ, t = จำลองแตะเส้นชัย, s = ดูสถานะอุปกรณ์, q = ออก
@@ -49,7 +50,8 @@ def parse_args(env):
     p.add_argument("--green", type=float, nargs=2, default=(3.0, 6.0), metavar=("MIN", "MAX"))
     p.add_argument("--red", type=float, nargs=2, default=(3.0, 5.0), metavar=("MIN", "MAX"))
     p.add_argument("--transition", type=float, default=1.5, help="วินาทีที่กล้องหัน (ยังไม่จับ)")
-    p.add_argument("--limit", type=float, default=30.0, help="เวลาเล่นต่อรอบ (วินาที)")
+    p.add_argument("--limit", type=float, default=30.0, help="เวลาเล่นต่อรอบของเกม red light (วินาที)")
+    p.add_argument("--sniper-limit", type=float, default=60.0, help="เวลาเล่นต่อรอบของโหมด sniper (วินาที)")
     p.add_argument("--auto-fire", action="store_true",
                    help="sniper: โดนเองเมื่อลำตัวอยู่ในกรอบครบเวลา ไม่ต้องกดปุ่มยิง (แบบเดิม)")
     p.add_argument("--auto-lights", action="store_true",
@@ -86,7 +88,7 @@ class Runner:
         self.running = True
         self.last_state = None
         config = Config(calib_s=args.calib, green_s=tuple(args.green), red_s=tuple(args.red),
-                        transition_s=args.transition, limit_s=args.limit, imu_acc_g=args.imu_acc,
+                        transition_s=args.transition, limit_s=args.limit, sniper_limit_s=args.sniper_limit, imu_acc_g=args.imu_acc,
                         imu_gyro_dps=args.imu_gyro, intro_s=args.intro, count_s=args.count,
                         sensors=() if args.skip_checks else args.sensors,
                         require=() if args.skip_checks else Config.require,
@@ -149,7 +151,8 @@ class Runner:
                 say(f"calibrate ไม่ผ่าน (ใช้ไม่ได้: {body['failed']}): {checks}  → แก้แล้วกด Enter เพื่อ calibrate ใหม่")
         elif topic == RESULT:
             details = ", ".join(f"{k}={body[k]}" for k in ("duration_s", "caught_part", "caught_score_ratio",
-                                                          "caught_red_s", "hits", "dodges", "bpm_rest") if k in body)
+                                                          "caught_red_s", "hits", "shots", "misses", "lives_left",
+                                                          "dodges", "bpm_rest") if k in body)
             say(f"ผล: {body['result']} เพราะ {body['reason']}  {details}")
 
     # ---------- คำสั่งจากคีย์บอร์ด ----------
@@ -224,7 +227,7 @@ class Runner:
             if c.judge == ("camera",):
                 mode.append("ตัดสินจากกล้องอย่างเดียว")
             mode.append(f"เช็ก sensor: {', '.join(c.sensors) or 'ไม่เช็ก'}")
-            mode.append(f"เวลาเล่น {c.limit_s:.0f} วิ")
+            mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ")
             say(" | ".join(mode))
         try:
             while self.running:

@@ -144,7 +144,8 @@ class Hub:
     def __init__(self, publisher, store):
         self.publisher = publisher
         self.store = store
-        self.player_id = self.player_name = None  # คนที่จะเล่นรอบถัดไป
+        self.player_id = self.player_name = None  # คนที่จะเล่นรอบถัดไป (โหมด sniper = runner)
+        self.sniper_id = self.sniper_name = None  # โหมด sniper: คนเล็งและยิงของรอบถัดไป
         self.mode = DEFAULT_MODE  # โหมดที่เลือกจากหน้าเว็บ (game engine อ่านจาก rlgl/game/mode)
         self.saved_round = None
         self.tracker = GameTracker()
@@ -183,7 +184,7 @@ class Hub:
         # state เป็น retained: WIN, GAME_OVER, IDLE อาจเป็นของรอบเก่าที่ถูกส่งซ้ำ จึงไม่สร้างรอบจากค่าเหล่านี้
         if round_id == self.saved_round or state not in ("CALIBRATE", *PLAYING):
             return
-        created = self.store.start_round(round_id, self.player_id, mode)
+        created = self.store.start_round(round_id, self.player_id, mode, self.sniper_id)
         if not created and state == "CALIBRATE":
             existing = self.store.round(round_id)
             if existing and existing["result"]:
@@ -194,9 +195,24 @@ class Hub:
         """player = {"id", "name"} หรือ None ถ้าเล่นแบบไม่ใส่ชื่อ"""
         self.player_id = player["id"] if player else None
         self.player_name = player["name"] if player else None
+        self._assign_calibrating_round()
+
+    def choose_sniper(self, player):
+        """โหมด sniper: คนเล็งและยิง (None = ไม่ใส่ชื่อ)"""
+        self.sniper_id = player["id"] if player else None
+        self.sniper_name = player["name"] if player else None
+        self._assign_calibrating_round()
+
+    def swap_roles(self):
+        """สลับ runner กับ sniper สำหรับรอบถัดไป (ผลของทั้งคู่ยังเก็บแยกตามบทบาท)"""
+        self.player_id, self.sniper_id = self.sniper_id, self.player_id
+        self.player_name, self.sniper_name = self.sniper_name, self.player_name
+        self._assign_calibrating_round()
+
+    def _assign_calibrating_round(self):
         # ยังไม่เริ่มเล่น (calibrate อยู่) ชื่อใหม่ใช้กับรอบนี้ ถ้าเล่นแล้วใช้กับรอบถัดไป
         if self.tracker.state == "CALIBRATE" and self.saved_round == self.tracker.round_id:
-            self.store.assign_player(self.saved_round, self.player_id)
+            self.store.assign_player(self.saved_round, self.player_id, self.sniper_id)
 
     def send(self, topic, body, device=BACKEND_ID, qos=1, retain=False):
         """ข้อความที่ backend สร้างเอง: ส่งให้ browser และ publish เข้า MQTT"""
@@ -450,7 +466,12 @@ def create_app(settings, publisher=None, clips=None):
 
     def session():
         stats = store.player_stats(hub.player_name, hub.mode) if hub.player_name else None
-        return {"player": stats, "next_round_number": store.next_number(), "mode": hub.mode}
+        sniper = store.sniper_stats(hub.sniper_name) if hub.sniper_name else None
+        return {"player": stats, "sniper": sniper, "next_round_number": store.next_number(), "mode": hub.mode}
+
+    def same_as(name, other):
+        """โหมด sniper: runner กับ sniper ต้องเป็นคนละคน"""
+        return hub.mode == "sniper" and other is not None and clean_name(name) == other
 
     @app.post("/api/cmd")
     async def game_command(body: GameCommand):
@@ -473,9 +494,31 @@ def create_app(settings, publisher=None, clips=None):
 
     @app.post("/api/session")
     async def set_player(body: PlayerName):
+        """ผู้เล่น (โหมด sniper = runner)"""
         if clean_name(body.name) is None:
             raise HTTPException(422, "name: 1-10 characters, A-Z 0-9 _ - only")
+        if same_as(body.name, hub.sniper_name):
+            raise HTTPException(409, f"{hub.sniper_name} is already the sniper · pick another runner or swap roles")
         hub.choose_player(store.select_player(body.name))
+        return session()
+
+    @app.post("/api/session/sniper")
+    async def set_sniper(body: PlayerName):
+        if clean_name(body.name) is None:
+            raise HTTPException(422, "name: 1-10 characters, A-Z 0-9 _ - only")
+        if same_as(body.name, hub.player_name):
+            raise HTTPException(409, f"{hub.player_name} is already the runner · pick another sniper or swap roles")
+        hub.choose_sniper(store.select_player(body.name))
+        return session()
+
+    @app.delete("/api/session/sniper")
+    async def clear_sniper():
+        hub.choose_sniper(None)
+        return session()
+
+    @app.post("/api/session/swap")
+    async def swap_roles():
+        hub.swap_roles()
         return session()
 
     @app.delete("/api/session")
@@ -497,6 +540,11 @@ def create_app(settings, publisher=None, clips=None):
     @app.get("/api/leaderboard")
     async def leaderboard(limit: int = Query(7, ge=1, le=50), mode: GameMode = DEFAULT_MODE):
         return {"entries": store.leaderboard(limit, mode)}
+
+    @app.get("/api/sniper/board")
+    async def sniper_board(limit: int = Query(5, ge=1, le=20)):
+        """หน้า scoreboard โหมด sniper: สรุป, TOP RUNNERS, TOP SNIPERS, การดวลล่าสุด"""
+        return store.sniper_board(limit)
 
     @app.get("/api/rounds")
     async def round_history(request: Request, result: Literal["all", "win", "loss"] = "all",

@@ -631,9 +631,26 @@ def test_fast_wrist_moves_count_as_dodges_and_never_lose():
 
 
 def test_the_sniper_clock_runs_out():
-    engine, clock, out, _ = sniper_round(limit_s=20.0)
+    engine, clock, out, _ = sniper_round(sniper_limit_s=20.0)
     run(engine, clock, 20.1)
     assert (result(out)["result"], result(out)["reason"]) == ("GAME_OVER", "timeout")
+
+
+def test_sniper_rounds_last_60_seconds_and_red_light_keeps_its_own_limit():
+    assert Config().sniper_limit_s == 60.0 and Config().limit_s == 30.0
+    engine, clock, out, _ = sniper_round(limit_s=30.0)
+    body = sent(out, STATE)[-1]
+    assert (body["remaining_s"], body["limit_s"]) == (60, 60.0)
+    run(engine, clock, 59.0)
+    assert engine.state == "SNIPER"  # ยังไม่หมดเวลาแม้เกิน 30 วิของเกม red light
+    run(engine, clock, 1.1)
+    assert (result(out)["reason"], result(out)["duration_s"], result(out)["limit_s"]) == ("timeout", 60.0, 60.0)
+
+
+def test_red_light_rounds_still_use_limit_s():
+    engine, clock, out = make(limit_s=30.0)
+    to_green(engine, clock, out)
+    assert sent(out, STATE)[-1]["limit_s"] == 30.0
 
 
 # ---------- เกม 1: คนคุมกดปุ่ม joystick เปลี่ยนไฟ ----------
@@ -800,3 +817,53 @@ def test_the_joystick_on_the_finish_esp_counts_as_the_station():
     run_with_sensors(engine, clock, 5.05)
     assert sent(out, CALIBRATION)[-1]["check_station"] == "ok"
     assert engine.state == "READY"
+
+
+def test_every_shot_is_logged_with_its_time_hit_and_lock():
+    engine, clock, out, round_id = sniper_round()
+    run(engine, clock, 2.0)
+    lock(engine, round_id, 0.4)
+    press(engine)                      # 2.0 s: พลาด (ยังไม่ครบ lock)
+    run(engine, clock, 3.0)
+    lock(engine, round_id, 1.1)
+    press(engine)                      # 5.0 s: โดน
+    assert sent(out, STATE)[-1]["last_shot_t"] == 5.0
+    for _ in range(2):
+        lock(engine, round_id, 0.0)
+        run(engine, clock, 1.0)
+        lock(engine, round_id, 1.0)
+        press(engine)
+    engine.tick()
+    body = result(out)
+    assert body["shot_log"] == [
+        {"n": 1, "t": 2.0, "hit": 0, "lock_s": 0.4},
+        {"n": 2, "t": 5.0, "hit": 1, "lock_s": 1.1},
+        {"n": 3, "t": 6.0, "hit": 1, "lock_s": 1.0},
+        {"n": 4, "t": 7.0, "hit": 1, "lock_s": 1.0},
+    ]
+    assert (body["shots"], body["misses"], body["hits"], body["lives_left"]) == (4, 1, 3, 0)
+
+
+def test_a_shot_on_stale_aim_logs_no_lock():
+    engine, clock, out, round_id = sniper_round()
+    lock(engine, round_id, 1.0)
+    run(engine, clock, 1.0)
+    press(engine)
+    engine.command("abort")
+    assert result(out)["shot_log"] == [{"n": 1, "t": 1.0, "hit": 0, "lock_s": 0.0}]
+
+
+def test_auto_fire_hits_are_logged_too():
+    engine, clock, out, round_id = sniper_round(sniper_fire=False)
+    run(engine, clock, 3.0)
+    lock(engine, round_id, 1.0)
+    engine.command("abort")
+    body = result(out)
+    assert (body["shots"], body["shot_log"]) == (1, [{"n": 1, "t": 3.0, "hit": 1, "lock_s": 1.0}])
+
+
+def test_a_red_light_result_has_no_sniper_fields():
+    engine, clock, out = make()
+    to_green(engine, clock, out)
+    engine.command("abort")
+    assert "shot_log" not in result(out) and "lives_left" not in result(out)
