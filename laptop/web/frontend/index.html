@@ -131,38 +131,32 @@
       </div>
     </section>
 
-    <!-- 4) sniper -->
-    <section id="v-sniper" class="view" hidden>
+    <!-- 4) sniper: ภาพกล้องเต็มจอ ข้อมูลทั้งหมดซ้อนบนภาพ (HUD) -->
+    <section id="v-sniper" class="view sniper-full" hidden>
       <div class="cd-overlay" hidden></div>
-      <div class="ops" data-ops></div>
-      <div class="sniper-grid">
-        <div class="panel cam-panel">
-          <div class="panel-head"><span class="label" id="sn-scope-label">OPERATOR SCOPE · PI 5 CAMERA</span><span class="label red">LOCK 0.5 s · PRESS TO FIRE</span></div>
-          <div class="scope mirror" data-stream>
-            <div class="xh-h"></div><div class="xh-v"></div>
-            <div class="hitbox" id="sn-box"><span class="hitbox-label">HIT ZONE</span></div>
-            <div class="tl"><span class="lock-tag safe" id="sn-tag">SAFE</span></div>
-            <div class="tr"><span id="sn-pan">PAN --°</span><span id="sn-tilt">TILT --°</span></div>
-            <div class="bl label yellow" id="sn-offset"></div>
-          </div>
-          <div class="actions"><span class="label yellow">LOCK-ON</span><div class="segbar tall" id="sn-lockbar" style="flex:1"></div><span class="label red" id="sn-lock">0.0 / 1.0 s</span></div>
-        </div>
-        <div class="side">
-          <div class="alert green" id="sn-alert"><h2 id="sn-alert-title">SAFE</h2><div id="sn-alert-text">Keep moving to the button</div></div>
-          <div class="panel">
-            <div class="panel-head"><span class="label cyan" id="sn-lives-label">LIVES</span><span class="label red" id="sn-hits">0 HITS TAKEN</span></div>
-            <div class="lives" id="sn-lives"></div>
-          </div>
-          <div class="two">
-            <div class="panel"><div class="label">TIME LEFT</div><div class="stat-big yellow" id="sn-time">--:--</div><div class="small muted" id="sn-limit">limit 60 s</div></div>
-            <div class="panel"><div class="label">SHOTS</div><div class="stat-big red" id="sn-shots">-</div><div class="small muted" id="sn-shots-sub">hits / shots fired</div></div>
-          </div>
-          <div class="panel heart-row" data-heart data-compact></div>
-        </div>
+      <div class="scope mirror" data-stream>
+        <div class="xh-h"></div><div class="xh-v"></div>
+        <div class="hitbox" id="sn-box"><span class="hitbox-label">HIT ZONE</span></div>
+        <div class="hit-flash" id="sn-flash"></div>
       </div>
-      <div class="panel">
-        <div class="panel-head"><span class="label">RUNNER SURVIVES WHEN THE TIME RUNS OUT</span><span class="label yellow">SNIPER WINS WITH 3 HITS</span></div>
-        <div class="segbar tall" id="sn-timebar"></div>
+      <!-- บนซ้าย: ชีพจร -->
+      <div class="hud hud-tl heart-row" data-heart data-compact></div>
+      <!-- บนกลาง: เวลาที่เหลือ -->
+      <div class="hud hud-tc">
+        <div class="hud-time" id="sn-time">--:--</div>
+        <div class="segbar" id="sn-timebar"></div>
+      </div>
+      <!-- บนขวา: เลือด (ชีวิตของ runner) -->
+      <div class="hud hud-tr">
+        <div class="hud-hearts" id="sn-lives"></div>
+        <div class="label red" id="sn-hits">0 HITS TAKEN</div>
+      </div>
+      <!-- ใต้เวลา: ข้อความเตือนใหญ่ -->
+      <div class="hud hud-alert green" id="sn-alert"><span id="sn-alert-title">SAFE</span><small id="sn-alert-text"></small></div>
+      <!-- ล่างสุด: แถบ lock-on เต็มความกว้าง -->
+      <div class="hud hud-bottom">
+        <div class="hud-lock-head"><span class="label yellow">LOCK-ON</span><span class="label red" id="sn-lock">0.0 / 0.5 s</span></div>
+        <div class="segbar" id="sn-lockbar"></div>
       </div>
     </section>
 

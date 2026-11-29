@@ -720,21 +720,16 @@ function renderSniper() {
   else if (!aim) { tag = ["safe", "NO AIM DATA"]; alert = "grey"; title = "WAITING…"; text = "No aim data from the Pi yet"; }
   else if (aim.in_box) { tag = ["", `! LOCKING ON · ${lock.toFixed(1)} s`]; alert = "yellow"; title = "LOCKING ON!"; text = "MOVE! Get out of the crosshair"; }
   else { tag = ["safe", "SAFE"]; alert = "green"; title = "SAFE"; text = "Keep dodging until the time runs out"; }
-  $("#sn-tag").className = `lock-tag ${tag[0]}`;
-  $("#sn-tag").textContent = tag[1];
-  $("#sn-alert").className = `alert ${alert}`;
+  $("#sn-alert").className = `hud hud-alert ${alert}`;
+  $("#sn-flash").classList.toggle("on", justHit);
   $("#sn-alert-title").textContent = title;
   $("#sn-alert-text").textContent = text;
   $("#sn-box").classList.toggle("locked", !!aim?.in_box);
   fitHitbox($("#v-sniper [data-stream]"), aim);
-  $("#sn-offset").textContent = aim && num(aim.offset_px) ? `${(aim.part || "torso").toUpperCase()} ${Math.round(aim.offset_px)} px FROM CENTER` : "";
-  segbar($("#sn-lockbar"), 20, Math.round(Math.min(1, lock / limit) * 20), (i) => (i >= 12 ? "hot" : ""));
+  // แถบยาวเต็มจอ 40 ช่อง: 60% แรก = ยังไม่ครบ lock, 40% หลัง (สีแดง) = ใกล้ครบ / ครบแล้ว
+  segbar($("#sn-lockbar"), 40, Math.round(Math.min(1, lock / limit) * 40), (i) => (i >= 24 ? "hot" : ""));
   $("#sn-lock").textContent = armed ? "LOCKED · FIRE!" : `${lock.toFixed(1)} / ${limit.toFixed(1)} s`;
 
-  const cam = app.latest[T.camera];
-  const signed = (v) => (num(v) ? `${v - 90 >= 0 ? "+" : ""}${Math.round(v - 90)}°` : "--°");
-  $("#sn-pan").textContent = `PAN ${signed(cam?.pan)}`;
-  $("#sn-tilt").textContent = `TILT ${signed(cam?.tilt)}`;
 
   const lives = num(state.lives) ? state.lives : 3;
   const total = Math.max(3, lives + (state.hits ?? 0));
@@ -742,20 +737,16 @@ function renderSniper() {
   const livesEl = $("#sn-lives");
   if (livesEl.dataset.key !== livesKey) {
     livesEl.dataset.key = livesKey;
-    livesEl.innerHTML = Array.from({ length: total }, (_, i) => `<span class="${i < lives ? "" : "lost"}">${sprite("runner", 5)}</span>`).join("");
+    // เลือด = หัวใจ 1 ดวงต่อ 1 ชีวิต (ดวงที่เสียไปเป็นสีเทา)
+    livesEl.innerHTML = Array.from({ length: total }, (_, i) => `<span class="${i < lives ? "" : "lost"}">${sprite("heart", 6)}</span>`).join("");
   }
   const hits = state.hits ?? 0;
   $("#sn-hits").textContent = `${hits} HIT${hits === 1 ? "" : "S"} TAKEN`;
   $("#sn-time").textContent = countdown(state.remaining_s);
-  $("#sn-shots").textContent = num(state.shots) ? `${hits}/${state.shots}` : "-";
-  $("#sn-shots-sub").textContent = num(state.shots) && state.shots ? `accuracy ${percent(hits / state.shots)}` : "hits / shots fired";
-  const round = app.round?.round_id === state.round_id ? app.round : null;
-  $("#sn-scope-label").textContent = `SNIPER: ${round?.sniper ?? "GUEST"} · PI 5 CAMERA`;
-  $("#sn-lives-label").textContent = `${round?.player ?? "RUNNER"} · LIVES`;
   // แถบเวลาที่เหลือ: runner ต้องรอดจนหมด
   const fullTime = app.limit ?? SNIPER_LIMIT_S;
   segbar($("#sn-timebar"), 30, num(state.remaining_s) ? Math.ceil((state.remaining_s / fullTime) * 30) : 0);
-  $("#sn-limit").textContent = `limit ${Math.round(app.limit ?? SNIPER_LIMIT_S)} s`;
+  $("#sn-time").classList.toggle("low", num(state.remaining_s) && state.remaining_s <= 10);
   renderHearts($("#v-sniper"));
   renderCountdown($("#v-sniper"));
 }
@@ -1303,6 +1294,11 @@ function bindEvents() {
   for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => sound.unlock(), true);
   document.addEventListener("click", (e) => { if (e.target.closest("button:not(:disabled)")) sound.play("click"); }, true);
   $("#sound-toggle").addEventListener("click", () => { sound.setEnabled(!sound.enabled); schedule(); });
+  // จอ sniper เต็มหน้าต่างอยู่แล้ว ดับเบิลคลิกที่ภาพ = เต็มจอจริง (ซ่อนแถบ browser) กด Esc หรือดับเบิลคลิกอีกครั้งเพื่อออก
+  $("#v-sniper").addEventListener("dblclick", () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  });
   $$(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
   $$(".subtab").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.sub === "detail") { const last = app.board.overview?.last; if (last && !app.board.detailId) return openDetail(last.round_id); }

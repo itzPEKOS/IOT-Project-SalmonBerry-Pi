@@ -567,3 +567,41 @@ table.history td.cause.lose { color: var(--red); }
   font-family: var(--pixel); font-size: 11px; letter-spacing: 1px; line-height: 1.5; color: var(--green); }
 .sound-btn.off { color: var(--muted); text-decoration: line-through; }
 .sound-btn:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+
+/* ===================== เกม 2 ระหว่างเล่น: ภาพเต็มจอ + HUD ซ้อนบนภาพ ===================== */
+#v-sniper.sniper-full { position: fixed; inset: 0; z-index: 40; gap: 0; background: #000; }
+.sniper-full .scope { position: absolute; inset: 0; min-height: 0; border: none; background: #000; }
+.sniper-full .scope .placeholder { padding-bottom: 0; justify-content: center; }
+.sniper-full .scope .hitbox-label { font-size: 13px; }
+.sniper-full .scope .xh-h, .sniper-full .scope .xh-v { opacity: .6; }
+.hit-flash { position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity .25s;
+  box-shadow: inset 0 0 0 14px var(--red), inset 0 0 160px rgba(255, 59, 78, .55); }
+.hit-flash.on { opacity: 1; animation: hit-blink .3s steps(2) 3; }
+@keyframes hit-blink { 50% { opacity: .2; } }
+
+/* แผง HUD: พื้นทึบโปร่งแสง อ่านง่ายบนภาพกล้อง */
+.hud { position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px;
+  background: rgba(10, 11, 23, .78); border: 3px solid var(--border-dark); box-shadow: var(--shadow-s); }
+.hud-small { font-size: 14px; color: var(--muted); }
+.hud-tl { left: 20px; top: 20px; }
+.hud-tl.heart-row { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; padding: 12px 18px; }
+.hud-tl .bpm { font-size: 34px; }
+.hud-tc { left: 50%; top: 20px; transform: translateX(-50%); align-items: center; min-width: 300px; }
+.hud-time { font-family: var(--pixel); font-size: clamp(34px, 4vw, 56px); line-height: 1.1; color: var(--yellow); }
+.hud-time.low { color: var(--red); animation: cd-blink 1s steps(2) infinite; }
+.hud-tc .segbar { width: 100%; height: 10px; gap: 2px; }
+.hud-tr { right: 20px; top: 20px; align-items: flex-end; }
+.hud-hearts { display: flex; gap: 10px; }
+.hud-hearts .lost { opacity: .25; filter: grayscale(1); }
+.hud-alert { left: 50%; top: 150px; transform: translateX(-50%); align-items: center; text-align: center; padding: 10px 22px; color: var(--inverse); }
+.hud-alert span { font-family: var(--pixel); font-size: clamp(20px, 2.4vw, 32px); }
+.hud-alert small { font-size: 16px; }
+.hud-alert.green { background: rgba(59, 227, 107, .92); }
+.hud-alert.yellow { background: rgba(255, 201, 60, .95); }
+.hud-alert.red { background: rgba(255, 59, 78, .95); }
+.hud-alert.grey { background: rgba(36, 39, 90, .9); color: var(--text); }
+.hud-bottom { left: 20px; right: 20px; bottom: 20px; }
+.hud-lock-head { display: flex; justify-content: space-between; }
+.hud-bottom .segbar { height: 24px; gap: 3px; }
+@media (max-width: 1100px) { .hud-alert { top: 130px; } }
+.hud-bottom .segbar i.hot { background: #4a1c26; }

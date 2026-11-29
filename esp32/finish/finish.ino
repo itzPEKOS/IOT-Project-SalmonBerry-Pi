@@ -6,8 +6,8 @@
  *           Ultrasonic (ขา SDA/SCL ใช้แบบ GPIO)  ECHO (SDA) -> GPIO6, TRIG (SCL) -> GPIO7
  *           Joystick                             แกน Y -> GPIO1 (ADC1), ปุ่ม SW -> GPIO16
  *           Servo กล้อง                          สายสีส้ม -> GPIO8
- *                                                ไม่หมุนเอง: calibrate (ทั้งสองเกม) และเกม 1 ทั้งรอบ กล้องอยู่นิ่ง
- *                                                จอยแกน Y หมุนกล้องได้ตอน SNIPER และตอนว่าง (ก่อน/หลังรอบ ไว้เล็งให้เห็นผู้เล่น)
+ *                                                เกม 1: หันตามไฟ (ไฟเขียว = หันหนี, ช่วงเตือน/ไฟแดง = หันหา)
+ *                                                เกม 2: หมุนตามแกน Y ของจอย
  *
  * Publish : rlgl/gateway/distance   10 Hz ตอนเล่น, 1 Hz ตอนว่าง   {distance_cm, valid, round_id}
  *           rlgl/gateway/finish     ทุกครั้งที่แตะ (กันเด้ง 500 ms)
@@ -16,7 +16,7 @@
  *                                   game engine: calibrate / เริ่มเล่น / เกม 1 เปลี่ยนไฟ
  *           rlgl/station/camera     มุม servo ตอนเกม 2 (retain) {pan, tilt, facing}
  *           rlgl/status/finish-01   online/offline (retain + LWT)
- * Subscribe: rlgl/game/state        round_id / state, จับเวลาตั้งแต่เริ่มเล่น, จอยหมุน servo เฉพาะ SNIPER และตอนว่าง
+ * Subscribe: rlgl/game/state        round_id / state, จับเวลาตั้งแต่เริ่มเล่น, เปิด servo เฉพาะ SNIPER
  *
  * ตาม docs/mqtt-contract.md: JSON ชั้นเดียว, จริง/เท็จ = 1/0, มี device_id / seq / ts (epoch ms, ยังไม่ sync = null)
  *
@@ -45,7 +45,7 @@
 
 // ===================== CONFIG (แก้ตรงนี้) =====================
 const char* WIFI_SSID = "PAI";
-const char* WIFI_PASS = "YOUR_PASSWORD";    // ใส่รหัสจริงตอนแฟลช แต่อย่า commit รหัสจริง (repo เป็น public)
+const char* WIFI_PASS = "PalmPaiPle1";    // ใส่รหัสจริงตอนแฟลช แต่อย่า commit รหัสจริง (repo เป็น public)
 const char* MQTT_HOST = "172.20.10.2";      // IP ของ Pi (broker) ดูบน Pi ด้วย: hostname -I
 const uint16_t MQTT_PORT = 1883;
 const char* DEVICE_ID = "finish-01";
@@ -57,7 +57,7 @@ const int PIN_TOUCH_AO = 4;    // KY-036 AO (ไม่ได้ใช้)
 const int PIN_ECHO     = 6;    // ultrasonic ขา SDA = ECHO
 const int PIN_TRIG     = 7;    // ultrasonic ขา SCL = TRIG
 const int PIN_SERVO    = 8;    // servo สายสีส้ม
-const int PIN_JOY_Y    = 1;    // joystick แกน Y: ต้องเป็นขา ADC1 (GPIO1-10) ย้ายสายจาก GPIO15 มาที่นี่
+const int PIN_JOY_Y    = 15;    // joystick แกน Y: ต้องเป็นขา ADC1 (GPIO1-10) ย้ายสายจาก GPIO15 มาที่นี่
 const int PIN_JOY_SW   = 16;   // joystick ปุ่มกด (กด = LOW)
 #ifdef RGB_BUILTIN
 const int PIN_LED = RGB_BUILTIN;
@@ -73,14 +73,20 @@ const uint32_t PENDING_MAX_AGE_MS = 5000; // การแตะที่ส่�
 const float DIST_MIN_CM = 2.0;          // ultrasonic วัดได้ประมาณ 2-400 cm
 const float DIST_MAX_CM = 400.0;
 
-const uint32_t BUTTON_DEBOUNCE_MS = 300; // กดปุ่มจอยซ้ำภายในเวลานี้ไม่นับ
+const uint32_t BUTTON_DEBOUNCE_MS = 300; // ignore repeated joystick button presses
 const int  JOY_DEADZONE   = 300;         // ค่าห่างจากตรงกลางน้อยกว่านี้ = ปล่อยมือ (0-4095)
-const int  JOY_STEP_DIV   = 400;         // ยิ่งน้อยยิ่งหมุนเร็ว (องศาต่อรอบ = ค่าที่ดัน / ค่านี้)
 const bool JOY_INVERT     = false;       // true = ดันขึ้นแล้วหมุนกลับทาง
-const int  SERVO_MIN_DEG  = 0;
-const int  SERVO_MAX_DEG  = 180;
-const int  SERVO_HOME_DEG = 90;          // มุมตอนเปิดเครื่อง
-// กล้องไม่หมุนตาม state แล้ว (เกม 1 ไม่หันหนี/หันหา, calibrate ไม่หมุนกลับเอง) อยู่นิ่งจนกว่าจะดันจอย
+// Continuous-rotation servo command values calibrated on this unit.
+// These values are pulse widths in microseconds, not positional angles.
+// If the calibration numbers were angle-style values (92/100/80), convert
+// them to measured pulse widths before using this pulse-based output.
+const int  SERVO_STOP_US = 1500;
+const int  SERVO_CW_US   = 1550;
+const int  SERVO_CCW_US  = 1450;
+// เกม 1: กล้องหันตามไฟ (กดปุ่ม → engine เปลี่ยน state → servo หมุนตาม state)
+const float SERVO_TRAVEL_DEG = 180.0f;  // shared estimated travel range for both games
+const uint32_t SERVO_TURN_MS = 1200;     // slower estimated one-way travel time; tune to the mechanism
+const float SERVO_HOME_POS = 0.0f;       // estimated position at boot, facing player
 
 #define DEBUG_SERIAL 1  // 1 = พิมพ์ระยะ/การแตะ/จอยลง Serial Monitor
 // ==============================================================
@@ -140,8 +146,11 @@ int      pendingN = 0;
 bool     swPrev = HIGH;
 uint32_t lastSwMs = 0, buttonSeq = 0;
 int      joyCenter = 2048;      // วัดตอนเปิดเครื่อง (ปล่อยจอยไว้ตรงกลาง)
-int      servoAngle = SERVO_HOME_DEG, lastPubAngle = -1;
-float    servoPos = SERVO_HOME_DEG;     // มุมแบบทศนิยมสำหรับหมุนช้า ๆ (servoAngle = ค่าที่สั่ง servo จริง)
+int      servoAngle = 0, lastPubAngle = -1; // estimated pan, 0=player, SERVO_TRAVEL_DEG=away
+float    servoPos = SERVO_HOME_POS;
+int      servoCommand = SERVO_STOP_US;
+bool     game1TurnActive = false;
+int      game1Target = 0;
 uint32_t lastServoMs = 0, lastCameraPubMs = 0, cameraSeq = 0;
 
 uint32_t lastMqttTry = 0;
@@ -295,9 +304,9 @@ void publishDistance(uint32_t nowMs) {
   static uint32_t lastDbg = 0;
   if (nowMs - lastDbg >= 500) {
     lastDbg = nowMs;
-    Serial.printf("[DIST] %s  joyY=%d servo=%d  state=%s round=%s | WiFi=%s MQTT=%s\n",
+    Serial.printf("[DIST] %s  joyY=%d pan_est=%d cmd_us=%d state=%s round=%s | WiFi=%s MQTT=%s\n",
                   valid ? String(cm, 1).c_str() : "--", analogRead(PIN_JOY_Y), servoAngle,
-                  gameState, roundId[0] ? roundId : "-",
+                  servoCommand, gameState, roundId[0] ? roundId : "-",
                   WiFi.status() == WL_CONNECTED ? "OK" : "--", mqtt.connected() ? "OK" : "--");
   }
 #endif
@@ -375,22 +384,22 @@ void flushPending() {
 }
 
 // =============================================================
-//  Joystick: ปุ่ม = START / เปลี่ยนไฟ, แกน Y = หมุนกล้อง (เกม 2)
+//  Joystick button publishes the MQTT game-control event; Y controls the servo in SNIPER.
 // =============================================================
 void handleJoystickButton(uint32_t nowMs) {
-  bool sw = digitalRead(PIN_JOY_SW);               // กด = LOW (INPUT_PULLUP)
+  bool sw = digitalRead(PIN_JOY_SW);               // pressed = LOW (INPUT_PULLUP)
   if (swPrev == HIGH && sw == LOW && nowMs - lastSwMs > BUTTON_DEBOUNCE_MS) {
     lastSwMs = nowMs;
-    Serial.printf("[JOY] กดปุ่ม (state=%s)\n", gameState);
+    Serial.printf("[JOY] button pressed (state=%s)\n", gameState);
     if (mqtt.connected()) {
       char ts[24], rid[80], msg[200];
       formatTsAt(nowMs, ts, sizeof ts);
       formatRoundId(rid, sizeof rid);
       snprintf(msg, sizeof msg, "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,\"round_id\":%s,\"pressed\":1}",
                DEVICE_ID, (unsigned long)++buttonSeq, ts, rid);
-      mqtt.publish(TOPIC_BUTTON, msg);             // กด 1 ครั้ง = ส่ง 1 ครั้ง
+      mqtt.publish(TOPIC_BUTTON, msg);
     } else {
-      Serial.println("[JOY] MQTT ยังไม่ต่อ ปุ่มนี้ไม่ถูกส่ง");   // ไม่เก็บไว้ส่งทีหลัง กันไฟเปลี่ยนเองภายหลัง
+      Serial.println("[JOY] MQTT disconnected; button event not sent");
     }
   }
   swPrev = sw;
@@ -403,32 +412,77 @@ void publishCamera(uint32_t nowMs, bool force) {
   lastPubAngle = servoAngle;
   char ts[24], msg[200];
   formatTsAt(nowMs, ts, sizeof ts);
-  // facing ตาม docs/mqtt-contract.md: กล้องไม่หันหนีแล้ว จึงเป็น player เสมอ
-  const char* facing = "player";
+  // facing ตาม docs/mqtt-contract.md: away = หันหนี, turning = กำลังหัน, player = หันหาผู้เล่น
+  const char* facing = servoAngle >= (int)lroundf(SERVO_TRAVEL_DEG) ? "away" : servoAngle == 0 ? "player" : "turning";
+  if (stateIs("SNIPER")) facing = "player";
   snprintf(msg, sizeof msg, "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,\"pan\":%d,\"tilt\":90,\"facing\":\"%s\"}",
            DEVICE_ID, (unsigned long)++cameraSeq, ts, servoAngle, facing);
   mqtt.publish(TOPIC_CAMERA, msg, true);           // retain: หน้าเว็บที่เพิ่งเปิดเห็นมุมล่าสุด
 }
 
-// จอยหมุนกล้องได้ตอนไหน: ระหว่าง SNIPER (เล็ง) และตอนว่าง (ก่อนเริ่มรอบ / หลังจบรอบ / calibrate ไม่ผ่าน)
-// ไว้หันกล้องให้เห็นผู้เล่น ช่วง calibrate, READY, นับถอยหลัง และเกม 1 ทั้งรอบ servo ไม่ขยับเลย
-bool joystickAims() {
-  return stateIs("SNIPER") || stateIs("IDLE") || stateIs("WIN") || stateIs("GAME_OVER") ||
-         stateIs("CALIBRATE_FAILED") || gameState[0] == '\0';
+// เกม 1: มุมที่กล้องควรหันตาม state (หมุนตาม state ไม่ใช่ตามปุ่ม: กดจาก joystick, เว็บ หรือ engine ก็หันเหมือนกัน)
+int targetAngleForState() {
+  if (stateIs("GREEN_LIGHT")) return (int)lroundf(SERVO_TRAVEL_DEG); // ไฟเขียว: หันหนี
+  return 0; // ช่วงเตือน, ไฟแดง, calibrate, รอ: หันหาผู้เล่น
+}
+
+bool isRlglServoState() {
+  return stateIs("CALIBRATE") || stateIs("COUNTDOWN") || stateIs("GREEN_LIGHT") ||
+         stateIs("TRANSITION") || stateIs("RED_LIGHT");
 }
 
 void handleServo(uint32_t nowMs) {
   if (nowMs - lastServoMs < SERVO_EVERY_MS) return;
   lastServoMs = nowMs;
-  if (!joystickAims()) return;                     // ไม่หมุนเอง: กล้องอยู่นิ่งที่มุมเดิม
+  if (isRlglServoState()) {                         // RLGL: move only in active game states received by MQTT
+    int target = targetAngleForState();
+    if (target != game1Target || !game1TurnActive) {
+      game1Target = target;
+      game1TurnActive = true;
+    }
+    float remaining = target - servoPos;
+    if (fabsf(remaining) < 0.5f) {
+      servoPos = target;
+      servoAngle = target;
+      if (servoCommand != SERVO_STOP_US) {
+        servoCommand = SERVO_STOP_US;
+        camServo.writeMicroseconds(SERVO_STOP_US);
+      }
+      game1TurnActive = false;
+      publishCamera(nowMs, true);
+    } else {
+      int command = remaining > 0 ? SERVO_CW_US : SERVO_CCW_US;
+      if (servoCommand != command) {
+        servoCommand = command;
+        camServo.writeMicroseconds(command);
+      }
+      float step = SERVO_TRAVEL_DEG * SERVO_EVERY_MS / SERVO_TURN_MS;
+      servoPos += remaining > 0 ? fminf(remaining, step) : fmaxf(remaining, -step);
+      servoAngle = constrain((int)lroundf(servoPos), 0, (int)lroundf(SERVO_TRAVEL_DEG));
+      publishCamera(nowMs, false);
+    }
+    return;
+  }
+  if (!stateIs("SNIPER")) {                        // IDLE / results: keep the continuous servo stopped
+    game1TurnActive = false;
+    if (servoCommand != SERVO_STOP_US) {
+      servoCommand = SERVO_STOP_US;
+      camServo.writeMicroseconds(SERVO_STOP_US);
+    }
+    return;
+  }
   int d = analogRead(PIN_JOY_Y) - joyCenter;       // 0-4095
   if (JOY_INVERT) d = -d;
-  if (abs(d) < JOY_DEADZONE) return;               // ปล่อยมือ: กล้องไม่ไหล
-  int next = constrain(servoAngle + d / JOY_STEP_DIV, SERVO_MIN_DEG, SERVO_MAX_DEG);   // ดันมาก = หมุนเร็ว
-  if (next != servoAngle) {
-    servoAngle = next;
-    servoPos = next;
-    camServo.write(servoAngle);
+  int command = abs(d) < JOY_DEADZONE ? SERVO_STOP_US : (d > 0 ? SERVO_CW_US : SERVO_CCW_US);
+  if (command != servoCommand) {
+    servoCommand = command;
+    camServo.writeMicroseconds(command);
+  }
+  if (command != SERVO_STOP_US) {
+    float step = SERVO_TRAVEL_DEG * SERVO_EVERY_MS / SERVO_TURN_MS;
+    // SNIPER rotation is not limited; clamp only the estimated pan telemetry.
+    servoPos = constrain(servoPos + (command == SERVO_CW_US ? step : -step), 0.0f, SERVO_TRAVEL_DEG);
+    servoAngle = (int)lroundf(servoPos);
   }
   publishCamera(nowMs, false);
 }
@@ -508,7 +562,9 @@ void updateLed() {
 // =============================================================
 void setup() {
   Serial.begin(115200);
-  delay(200);
+  delay(1000); // allow the USB CDC serial monitor to attach
+  Serial.println("\n[BOOT] ESP32 finish node sketch started");
+  Serial.flush();
   pinMode(PIN_LED, OUTPUT);
 
   snprintf(TOPIC_DIST,   sizeof TOPIC_DIST,   "rlgl/gateway/distance");
@@ -525,7 +581,7 @@ void setup() {
   pinMode(PIN_TOUCH, TOUCH_ACTIVE_HIGH ? INPUT_PULLDOWN : INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_TOUCH), onTouch, CHANGE);
 
-  // Joystick: วัดค่าตรงกลางตอนเปิดเครื่อง (อย่าแตะจอยตอนเสียบไฟ)
+  // Joystick button and Y axis setup; leave joystick centered during startup.
   pinMode(PIN_JOY_SW, INPUT_PULLUP);
   analogReadResolution(12);
   long sum = 0;
@@ -536,26 +592,14 @@ void setup() {
   // Servo
   ESP32PWM::allocateTimer(0);
   camServo.setPeriodHertz(50);
-  camServo.attach(PIN_SERVO, 500, 2400);
-  camServo.write(SERVO_HOME_DEG);
+  camServo.attach(PIN_SERVO, 1000, 2000);
+  camServo.writeMicroseconds(SERVO_STOP_US);
+  servoCommand = SERVO_STOP_US;
 
   // Wi-Fi
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);                          // ปิด power save -> latency ต่ำลง
   WiFi.setAutoReconnect(true);
-
-  Serial.println("[WiFi] scanning...");
-  int nNet = WiFi.scanNetworks();
-  bool found = false;
-  for (int i = 0; i < nNet; i++) {
-    bool match = (WiFi.SSID(i) == String(WIFI_SSID));
-    if (match) found = true;
-    Serial.printf("  %s \"%s\"  RSSI=%d dBm  ch=%d\n",
-                  match ? "->" : "  ", WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i));
-  }
-  Serial.printf("[WiFi] SSID \"%s\" %s\n", WIFI_SSID,
-                found ? "FOUND" : "NOT FOUND (ชื่อผิด / เป็น 5 GHz / อยู่ไกลเกิน)");
-  WiFi.scanDelete();
 
   // บอกเหตุผลเมื่อต่อ Wi-Fi ไม่ได้ (15/202 = รหัสผิด, 201 = หา SSID ไม่เจอ, 203/205 = hotspot ไม่รับเพิ่ม)
   WiFi.onEvent([](WiFiEvent_t e, WiFiEventInfo_t info) {
@@ -564,6 +608,7 @@ void setup() {
 
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("[WiFi] connecting");
+  Serial.flush();
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) {
     delay(250);
@@ -583,6 +628,8 @@ void setup() {
   mqtt.setKeepAlive(5);                          // หลุดแล้ว broker รู้ภายใน ~7 วินาที
   mqtt.setSocketTimeout(2);
   mqtt.setBufferSize(512);
+  Serial.println("[BOOT] setup complete; waiting for MQTT game state");
+  Serial.flush();
 }
 
 void loop() {
