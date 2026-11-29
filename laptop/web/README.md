@@ -133,6 +133,8 @@ node --test tests/frontend/logic.test.mjs
 | `RLGL_GRAFANA_URL` | `http://<เครื่องนี้>:3000/d/rlgl-main` | ปุ่ม OPEN GRAFANA ในหน้ารายละเอียดรอบ |
 | `RLGL_TRACK_CM` | `300` | ระยะจาก ultrasonic ถึงเส้นเริ่ม (cm) ใช้คิดว่าเดินมาแล้วกี่เมตร |
 | `RLGL_STREAM_ROTATE` | `0` | `180` = กล้องติดกลับหัว หมุนภาพสดและคลิปบนหน้าเว็บ (ภาพที่ MediaPipe เห็นยังกลับหัว แก้ที่ Pi จะดีกว่า) |
+| `GEMINI_API_KEY` | ไม่ตั้ง | API key จาก [Google AI Studio](https://aistudio.google.com) ถ้าตั้งจะเรียก Gemini สรุป AI Insights; ถ้าไม่ตั้งใช้ template สำเร็จรูปแทน |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | ชื่อโมเดล Gemini ที่ใช้ (เปลี่ยนได้ถ้าออกโมเดลใหม่) |
 
 # ข้อมูลสำหรับคนทำ frontend
 

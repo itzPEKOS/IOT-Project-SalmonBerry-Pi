@@ -363,3 +363,11 @@ table.history td.cause.lose { color: var(--red); }
 
 /* กล้องติดกลับหัว: backend ตั้ง RLGL_STREAM_ROTATE=180 */
 .rot180 [data-stream] img, .rot180 #d-video, .rot180 #modal-video { transform: rotate(180deg); }
+
+/* ---------- AI Insights ---------- */
+.insights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.insight-card { background: var(--bg-inset); border: 3px solid var(--border-light); padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.insight-card .ic-title { font-family: var(--pixel); font-size: 11px; letter-spacing: 1px; color: var(--cyan); line-height: 1.5; }
+.insight-card .ic-text { font-size: 16px; line-height: 1.4; }
+.badge-source { display: inline-block; padding: 5px 9px; border: 3px solid var(--border-dark); font-family: var(--pixel); font-size: 10px; background: var(--bg-panel-alt); color: var(--cyan); letter-spacing: 1px; white-space: nowrap; }
+.badge-source.gemini { background: var(--cyan); color: var(--inverse); }

@@ -797,6 +797,42 @@ function closeVideo() {
 }
 
 // ---------------------------------------------------------------- scoreboard
+async function loadInsights() {
+  // ไม่โหลด insights ระหว่างเล่น (เพื่อไม่กินทรัพยากรของ event loop)
+  const state = app.latest[T.state];
+  const playing = state && PLAYING.has(state.state);
+  if (playing) return;
+
+  const list = $("#ai-insights-list");
+  const badge = $("#ai-insights-badge");
+  const sub = $("#ai-insights-sub");
+  const roundsEl = $("#ai-insights-rounds");
+  try {
+    const data = await api("/api/insights");
+    if (!data) return;
+
+    // badge source
+    const isGemini = data.source === "gemini";
+    badge.textContent = isGemini ? "GEMINI" : "AUTO SUMMARY";
+    badge.className = `badge-source${isGemini ? " gemini" : ""}`;
+    if (data.rounds_used != null) roundsEl.textContent = `${data.rounds_used} round${data.rounds_used === 1 ? "" : "s"}`;
+
+    if (!data.enough_data || !data.insights?.length) {
+      sub.textContent = "Play at least 3 rounds to unlock insights";
+      list.innerHTML = '<div class="empty">Not enough data yet. Play more rounds!</div>';
+      return;
+    }
+
+    sub.textContent = "Patterns across recent games";
+    list.innerHTML = data.insights.map((item) =>
+      `<div class="insight-card"><div class="ic-title">${esc(item.title)}</div><div class="ic-text">${esc(item.text)}</div></div>`
+    ).join("");
+  } catch {
+    // insights failure must never break the rest of the board
+    list.innerHTML = '<div class="empty">Could not load insights right now.</div>';
+  }
+}
+
 async function loadBoard() {
   const b = app.board;
   try {
@@ -813,6 +849,8 @@ async function loadBoard() {
     b.error = error.message;
   }
   renderBoard();
+  // โหลด insights แบบ non-blocking: leaderboard/history แสดงก่อนเสมอ
+  loadInsights();
   schedule();
 }
 

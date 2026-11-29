@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from backend.clips import (ConversionFailed, LocalClips, SupabaseClips, UploadFailed, detect_kind, mjpeg_to_mp4,
                            remove_tree)
+from backend.insights import InsightsService
 from backend.store import DEFAULT_MODE, Store, clean_mode, clean_name
 from backend.tracker import MEDIA, MODE, PLAYING, RESULT, STATE, SUMMARY, GameTracker
 
@@ -77,6 +78,8 @@ class Settings:
     temp_dir: pathlib.Path | None = None  # ที่พักไฟล์ระหว่างแปลง (ลบทุกครั้ง) None = temp ของระบบ
     ffmpeg: str = "ffmpeg"
     isolated: bool = False  # ทดสอบในเครื่องนี้อย่างเดียว: ไม่ต่อ broker ไม่อัป cloud (run.cmd -Sim)
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
 
     @property
     def cloud_clips(self):
@@ -97,6 +100,7 @@ class Settings:
             values["RLGL_MQTT_HOST"] = ""
             values.pop("SUPABASE_URL", None)
             values.pop("SUPABASE_SERVICE_KEY", None)
+            values.pop("GEMINI_API_KEY", None)
         return cls(
             isolated=isolated,
             clips_dir=pathlib.Path(values.get("RLGL_CLIPS_DIR") or WEB_DIR / "clips"),
@@ -120,6 +124,8 @@ class Settings:
             supabase_bucket=values.get("SUPABASE_BUCKET") or "clips",
             clip_url_ttl_s=int(values.get("RLGL_CLIP_URL_TTL_S") or 3600),
             ffmpeg=values.get("RLGL_FFMPEG") or "ffmpeg",
+            gemini_api_key=values.get("GEMINI_API_KEY") or None,
+            gemini_model=values.get("GEMINI_MODEL") or "gemini-2.5-flash",
         )
 
 
@@ -306,11 +312,12 @@ def make_clips(settings):
     return LocalClips(settings.clips_dir)
 
 
-def create_app(settings, publisher=None, clips=None):
+def create_app(settings, publisher=None, clips=None, insights_service=None):
     clips = clips or make_clips(settings)
     if not clips.cloud and shutil.which(settings.ffmpeg) is None:
         log.warning("ffmpeg not found: clips sent as JPEG frames cannot be converted")
     store = Store(settings.db_path)
+    insights_svc = insights_service or InsightsService(settings)
     link = MqttLink(settings) if publisher is None and settings.mqtt_host else None
     hub = Hub(publisher or (link.publish if link else lambda *args: None), store)
 
@@ -497,6 +504,10 @@ def create_app(settings, publisher=None, clips=None):
     @app.get("/api/leaderboard")
     async def leaderboard(limit: int = Query(7, ge=1, le=50), mode: GameMode = DEFAULT_MODE):
         return {"entries": store.leaderboard(limit, mode)}
+
+    @app.get("/api/insights")
+    async def game_insights():
+        return await insights_svc.get_insights(store)
 
     @app.get("/api/rounds")
     async def round_history(request: Request, result: Literal["all", "win", "loss"] = "all",

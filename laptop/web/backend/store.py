@@ -238,6 +238,11 @@ class Store:
                            "losses": counts["losses"]},
                 "last_ended_at": counts["last_ended_at"]}
 
+    def all_finished(self, mode=DEFAULT_MODE):
+        """ดึงรอบที่จบแล้วทั้งหมด (WIN, GAME_OVER) ในโหมดที่กำหนด"""
+        return self._all(SELECT_ROUND + f" WHERE r.{FINISHED} AND (? IS NULL OR r.mode = ?) "
+                                          "ORDER BY r.ended_at, r.id", mode, mode)
+
     # ---------- อันดับ ----------
 
     def _wins(self, mode):
