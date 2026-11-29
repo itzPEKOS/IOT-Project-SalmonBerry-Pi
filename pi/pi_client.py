@@ -20,11 +20,14 @@ pi_client.py: งานฝั่ง Pi (gateway) สำหรับโหมด 
     rlgl/gateway/replay  QoS 1  ส่งคลิปของรอบสำเร็จแล้ว: round_id, video_url, moved_at (วินาทีในคลิปที่กล้องจับได้ว่าขยับ, null = ไม่ได้แพ้เพราะกล้อง),
                                 ended_at (วินาทีในคลิปที่เกมจบ), duration, result, reason, part, joint, motion_score,
                                 clip_started_at / moved_ts (epoch ms)  → หน้าเว็บตั้ง video.currentTime = moved_at ได้เลย
-    rlgl/sniper/aim      QoS 0  โหมด Sniper (state SNIPER) ~10 ครั้ง/วินาที: in_box (1/0), lock_s, lock_limit_s, offset_px, part,
-                                player_seen, x, y (จุดกลางลำตัว 0-1), box_w, box_h, locked (1 = lock ครบเวลา พร้อมยิง)
-                                กรอบ hit box อยู่กลางภาพ กว้าง 22% สูง 34% (เท่ากับที่หน้าเว็บวาด)
+    rlgl/sniper/aim      QoS 0  โหมด Sniper (state SNIPER) ~10 ครั้ง/วินาที: in_box (1/0 = crosshair แตะตัวอยู่), lock_s, lock_limit_s,
+                                offset_px (อีกกี่ px ถึงแตะตัว), part (head / torso / left_arm / right_arm / left_leg / right_leg),
+                                player_seen, x, y (จุดกลางลำตัว 0-1), locked (1 = lock ครบเวลา พร้อมยิง), mode ("body"),
+                                hit_margin (0.15), margin_px, dist_px  · --aim-mode box แบบเดิมส่ง box_w, box_h แทน
+                                โดน = crosshair กลางภาพแตะหัว ลำตัว แขน หรือขา (เผื่อ 15% ของความยาวลำตัว) ต่อเนื่องครบ lock_limit_s
+                                ภาพสดระบายพื้นที่ที่ยิงโดนได้บนตัว: เขียว = ยังไม่แตะ, เหลือง = กำลังนับ, แดง = lock ครบ
                                 ยิง: คนคุมกดปุ่ม joystick → game engine ดูข้อความนี้ล่าสุด lock ครบ = โดน ไม่ครบ = พลาด
-                                (engine --auto-fire = โดนเองเมื่อ lock ครบ) โดนแล้วต้องหลุดกรอบก่อนถึงโดนนัดถัดไป
+                                (engine --auto-fire = โดนเองเมื่อ lock ครบ) โดนแล้วต้องหลุดก่อนถึงโดนนัดถัดไป
     rlgl/status/<device_id>  QoS 1 retain  status = online / offline (offline ส่งโดย broker อัตโนมัติถ้าหลุด = LWT)
 รับ:
     rlgl/game/state      {"state": "CALIBRATE" | "GREEN_LIGHT" | "TRANSITION" | "RED_LIGHT" | "WIN" | "GAME_OVER" | "IDLE", "round_id": "r012"}
@@ -222,16 +225,30 @@ class Link:
 
 
 class SniperAim:
-    """โหมด Sniper: คนคุม joystick หันกล้องเล็งผู้เล่น ถ้าจุดกลางลำตัวอยู่ใน hit box กลางภาพต่อเนื่องครบ limit วินาที = lock
-    (พร้อมยิง) แล้วคนคุมกดปุ่มยิง game engine เป็นคนตัดสินว่าโดนไหม Pi แค่รายงาน
-    hit box กว้าง box_w สูง box_h ของภาพ (ค่าเริ่มต้นเท่ากับกรอบ HIT ZONE ที่หน้าเว็บวาด: 22% x 34%)
-    หลุดกรอบหรือมองไม่เห็นตัวสั้นๆ ไม่เกิน grace วินาที ไม่รีเซ็ตเวลา (กันโมเดลพลาดบางเฟรม) แต่เวลาก็ไม่เดินต่อ"""
+    """โหมด Sniper: คนคุม joystick หันกล้องเล็งผู้เล่น แล้วกดปุ่มยิง game engine เป็นคนตัดสินว่าโดนไหม Pi แค่รายงานว่า lock อยู่ไหม
+
+    mode="body" (ค่าเริ่มต้น): crosshair กลางภาพต้อง "แตะตัว" ผู้เล่นต่อเนื่องครบ limit วินาที = lock (กดยิงตอนนี้ = โดน)
+        ส่วนที่ยิงโดนได้ (hit_zones): ลำตัว = รูปสี่เหลี่ยมไหล่-สะโพก, หัว = วงกลม, คอ, แขน = ไหล่-ศอก-ข้อมือ, ขา = สะโพก-เข่า-ข้อเท้า
+        เผื่อระยะ margin = 15% ของความยาวลำตัวรอบทุกส่วน (คิดตามขนาดตัวในภาพ ยืนใกล้หรือไกลก็ยากเท่ากัน) ทุกส่วนโดน = หัก 1 ชีวิตเท่ากัน
+        ใช้เฉพาะจุดที่โมเดลมั่นใจ >= min_conf ส่วนที่มองไม่เห็นยิงไม่โดน
+    mode="box" (แบบเดิม): จุดกลางลำตัวอยู่ใน hit box กลางภาพ กว้าง box_w สูง box_h ของภาพ
+    หลุดหรือมองไม่เห็นตัวสั้นๆ ไม่เกิน grace วินาที ไม่รีเซ็ตเวลา (กันโมเดลพลาดบางเฟรม) แต่เวลาก็ไม่เดินต่อ"""
     TORSO = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder", "l_hip", "r_hip")]
     HEAD = [JOINTS.index(n) for n in ("nose", "l_eye", "r_eye", "l_ear", "r_ear")]
+    BODY = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder", "r_hip", "l_hip")]  # เรียงรอบรูป
+    SHOULDERS = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder")]
+    HIPS = [JOINTS.index(n) for n in ("l_hip", "r_hip")]
+    LIMBS = tuple((part, [JOINTS.index(n) for n in names]) for part, names in (
+        ("left_arm", ("l_shoulder", "l_elbow", "l_wrist")), ("right_arm", ("r_shoulder", "r_elbow", "r_wrist")),
+        ("left_leg", ("l_hip", "l_knee", "l_ankle")), ("right_leg", ("r_hip", "r_knee", "r_ankle"))))
+    HEAD_R = 0.22        # รัศมีหัว = 22% ของความยาวลำตัว (ถ้าจุดบนหัวกระจายกว้างกว่านี้ใช้ค่านั้น)
+    ZONE_COLOR = {"idle": (80, 220, 80), "aim": (0, 200, 255), "locked": (0, 0, 255)}  # BGR: เขียว / เหลือง / แดง
 
-    def __init__(self, box_w=0.22, box_h=0.34, limit=0.5, grace=0.25, rate_hz=10.0, min_conf=0.5):
+    def __init__(self, box_w=0.22, box_h=0.34, limit=0.5, grace=0.25, rate_hz=10.0, min_conf=0.5,
+                 mode="body", margin=0.15, min_margin_px=6.0):
         self.box_w, self.box_h, self.limit, self.grace = box_w, box_h, limit, grace
         self.period, self.min_conf = 1.0 / rate_hz, min_conf
+        self.mode, self.margin, self.min_margin_px = mode, margin, min_margin_px
         self.reset()
 
     def reset(self):
@@ -239,12 +256,13 @@ class SniperAim:
         self.lock_s, self.in_box, self.locked, self.hits = 0.0, False, False, 0  # hits = ค่าจาก game engine
         self.point = self.part = None
         self.offset_px = None
+        self.zones = None
         self.shots = 0
         self.next_pub = 0.0
         self.last = None
 
     def body_point(self, cur):
-        """จุดเล็ง: กลางลำตัว (ไหล่ + สะโพกที่เห็น) ถ้าไม่เห็นลำตัวใช้หัว คืน (x, y, part) หน่วยพิกเซล"""
+        """จุดกลางตัว: กลางลำตัว (ไหล่ + สะโพกที่เห็น) ถ้าไม่เห็นลำตัวใช้หัว คืน (x, y, part) หน่วยพิกเซล"""
         if cur is None:
             return None
         xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
@@ -255,14 +273,90 @@ class SniperAim:
                 return float(x), float(y), part
         return None
 
+    def body_scale(self, xy, ok):
+        """ความยาวลำตัวในภาพ (px) ใช้เทียบขนาดตัว: กลางไหล่ → กลางสะโพก, ไม่เห็นสะโพกใช้ความกว้างไหล่ x 1.6,
+        ไม่เห็นทั้งคู่ใช้ 35% ของความสูงจุดที่เห็น"""
+        sh = [j for j in self.SHOULDERS if ok[j]]
+        hp = [j for j in self.HIPS if ok[j]]
+        if sh and hp:
+            return float(np.linalg.norm(xy[sh].mean(axis=0) - xy[hp].mean(axis=0)))
+        if len(sh) == 2:
+            return float(np.linalg.norm(xy[sh[0]] - xy[sh[1]]) * 1.6)
+        seen = xy[ok]
+        if len(seen) >= 2:
+            return float(np.ptp(seen[:, 1]) * 0.35)
+        return 0.0
+
+    def hit_zones(self, cur):
+        """ส่วนของร่างกายที่ยิงโดนได้ คืน {"r": margin px, "polys": [(part, จุด)], "segs": [(part, a, b)],
+        "circles": [(part, กลาง, รัศมี)]} หรือ None ถ้าไม่เห็นตัว (รูปทรงยังไม่รวม margin)"""
+        if cur is None:
+            return None
+        xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
+        ok = conf >= self.min_conf
+        if not ok.any():
+            return None
+        scale = self.body_scale(xy, ok)
+        zones = {"r": max(self.min_margin_px, self.margin * scale), "polys": [], "segs": [], "circles": []}
+        body = [j for j in self.BODY if ok[j]]
+        if len(body) >= 3:
+            zones["polys"].append(("torso", xy[body]))
+        elif len(body) == 2:
+            zones["segs"].append(("torso", xy[body[0]], xy[body[1]]))
+        elif len(body) == 1:
+            zones["circles"].append(("torso", xy[body[0]], 0.0))
+        head = [j for j in self.HEAD if ok[j]]
+        if head:
+            c = xy[head].mean(axis=0)
+            spread = max(float(np.linalg.norm(xy[j] - c)) for j in head)
+            zones["circles"].append(("head", c, max(self.HEAD_R * scale, spread)))
+            sh = [j for j in self.SHOULDERS if ok[j]]
+            if sh:  # คอ: กลางไหล่ → กลางหัว (นับเป็นลำตัว)
+                zones["segs"].append(("torso", xy[sh].mean(axis=0), c))
+        for part, chain in self.LIMBS:
+            for a, b in zip(chain, chain[1:]):
+                if ok[a] and ok[b]:
+                    zones["segs"].append((part, xy[a], xy[b]))
+        return zones
+
+    @staticmethod
+    def _seg_dist(p, a, b):
+        ab = b - a
+        t = 0.0 if not ab.any() else float(np.clip(np.dot(p - a, ab) / np.dot(ab, ab), 0.0, 1.0))
+        return float(np.linalg.norm(p - (a + t * ab)))
+
+    def nearest(self, zones, p):
+        """ระยะจากจุด p ถึงขอบส่วนที่ใกล้ที่สุด (0 = อยู่บนตัว ยังไม่รวม margin) คืน (ระยะ px, part)"""
+        best = (float("inf"), None)
+        for part, c, r in zones["circles"]:  # หัวก่อน: ถ้าระยะเท่ากับคอ ให้นับเป็นหัว
+            best = min(best, (max(0.0, float(np.linalg.norm(p - c)) - r), part), key=lambda x: x[0])
+        for part, pts in zones["polys"]:
+            hull = cv2.convexHull(np.asarray(pts, np.float32))
+            d = -cv2.pointPolygonTest(hull, (float(p[0]), float(p[1])), True)  # บวก = อยู่นอกรูป
+            best = min(best, (max(0.0, d), part), key=lambda x: x[0])
+        for part, a, b in zones["segs"]:
+            best = min(best, (self._seg_dist(p, a, b), part), key=lambda x: x[0])
+        return best
+
     def update(self, t, cur, shape):
         """เรียกทุกเฟรมตอน SNIPER คืน (ข้อความที่ควรส่งตอนนี้ หรือ None, เพิ่ง lock ครบไหม)"""
         h, w = shape[:2]
         p = self.body_point(cur)
         was_in = self.in_box
+        self.zones = self.hit_zones(cur) if self.mode == "body" else None
+        dist = None
         if p is None:
             self.point = self.part = self.offset_px = None
             inside = False
+        elif self.mode == "body":
+            self.point = (p[0], p[1])
+            if self.zones is None:
+                self.part, self.offset_px, inside = None, None, False
+            else:
+                d, self.part = self.nearest(self.zones, np.array([w / 2, h / 2], float))
+                dist = d
+                self.offset_px = max(0.0, d - self.zones["r"])  # เหลืออีกกี่ px ถึงจะแตะตัว
+                inside = d <= self.zones["r"]
         else:
             x, y, part = p
             self.point, self.part = (x, y), part
@@ -274,7 +368,7 @@ class SniperAim:
             self.last_in = t
             self.lock_s = t - self.lock_t0
         elif self.lock_t0 is not None and t - self.last_in > self.grace:
-            self.lock_t0, self.lock_s = None, 0.0   # หลุดกรอบจริง → เริ่มนับใหม่ และพร้อมโดนยิงครั้งถัดไป
+            self.lock_t0, self.lock_s = None, 0.0   # หลุดจริง → เริ่มนับใหม่ และพร้อมโดนยิงครั้งถัดไป
             self.locked = False
         self.in_box = inside
         just_hit = False  # = เพิ่ง lock ครบ (พร้อมยิง)
@@ -284,28 +378,74 @@ class SniperAim:
                "offset_px": None if self.offset_px is None else round(self.offset_px),
                "part": self.part, "player_seen": int(p is not None), "locked": int(self.locked),
                "x": None if p is None else round(p[0] / w, 3), "y": None if p is None else round(p[1] / h, 3),
-               "box_w": self.box_w, "box_h": self.box_h}
+               "mode": self.mode}
+        if self.mode == "body":
+            msg["hit_margin"] = self.margin
+            msg["margin_px"] = None if self.zones is None else round(self.zones["r"], 1)
+            msg["dist_px"] = None if dist is None else round(dist, 1)
+        else:
+            msg["box_w"], msg["box_h"] = self.box_w, self.box_h
         self.last = msg
-        if t >= self.next_pub or inside != was_in or just_hit:  # ส่งตามรอบ + ทันทีที่เข้า/ออกกรอบหรือครบเวลา
+        if t >= self.next_pub or inside != was_in or just_hit:  # ส่งตามรอบ + ทันทีที่แตะ/หลุดหรือครบเวลา
             self.next_pub = t + self.period
             return msg, just_hit
         return None, just_hit
 
+    def zone_mask(self, shape):
+        """ภาพขาวดำของพื้นที่ที่ยิงโดนได้ (รวม margin แล้ว) ขนาดเท่าภาพ"""
+        mask = np.zeros(shape[:2], np.uint8)
+        z = self.zones
+        if z is None:
+            return mask
+        r = max(1, int(round(z["r"])))
+        for _, pts in z["polys"]:
+            hull = cv2.convexHull(np.asarray(pts, np.float32)).astype(np.int32)
+            cv2.fillPoly(mask, [hull], 255)
+            cv2.polylines(mask, [hull], True, 255, 2 * r, cv2.LINE_8)
+            for q in hull[:, 0]:
+                cv2.circle(mask, (int(q[0]), int(q[1])), r, 255, -1)
+        for _, a, b in z["segs"]:
+            pa, pb = (int(round(a[0])), int(round(a[1]))), (int(round(b[0])), int(round(b[1])))
+            cv2.line(mask, pa, pb, 255, 2 * r, cv2.LINE_8)
+            cv2.circle(mask, pa, r, 255, -1)
+            cv2.circle(mask, pb, r, 255, -1)
+        for _, c, rad in z["circles"]:
+            cv2.circle(mask, (int(round(c[0])), int(round(c[1]))), int(round(rad)) + r, 255, -1)
+        return mask
+
+    def draw_zones(self, img, alpha=0.32):
+        """ระบายพื้นที่ที่ยิงโดนได้บนตัวผู้เล่น (เขียว = ยังไม่แตะ, เหลือง = crosshair แตะตัวกำลังนับ, แดง = lock ครบ ยิงได้)
+        วาดก่อนโครงร่าง ใช้ทั้งภาพสดและคลิป"""
+        if self.mode != "body" or self.zones is None:
+            return
+        mask = self.zone_mask(img.shape)
+        on = mask > 0
+        if not on.any():
+            return
+        color = self.ZONE_COLOR["locked" if self.locked else "aim" if self.in_box else "idle"]
+        img[on] = (img[on] * (1 - alpha) + np.array(color, float) * alpha).astype(np.uint8)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(img, contours, -1, color, 2, cv2.LINE_AA)
+
     def draw(self, img, show_box=True):
-        """วาดจุดเล็งบนภาพ (และ hit box + แถบ lock ถ้า show_box) ใช้กับคลิปที่อัด"""
+        """วาดจุดเล็ง (และ crosshair + hit box / วงเล็ง + แถบ lock ถ้า show_box) ใช้กับคลิปที่อัด"""
         h, w = img.shape[:2]
         color = (0, 0, 255) if self.locked else (0, 200, 255) if self.in_box else (0, 200, 0)
         if show_box:
-            bw, bh = int(self.box_w * w / 2), int(self.box_h * h / 2)
-            cv2.rectangle(img, (w // 2 - bw, h // 2 - bh), (w // 2 + bw, h // 2 + bh), color, 2)
+            if self.mode == "body":
+                cv2.circle(img, (w // 2, h // 2), 10, color, 2, cv2.LINE_AA)
+            else:
+                bw, bh = int(self.box_w * w / 2), int(self.box_h * h / 2)
+                cv2.rectangle(img, (w // 2 - bw, h // 2 - bh), (w // 2 + bw, h // 2 + bh), color, 2)
             cv2.line(img, (w // 2, 36), (w // 2, h), (0, 0, 255), 1)
             cv2.line(img, (0, h // 2), (w, h // 2), (0, 0, 255), 1)
             frac = min(1.0, self.lock_s / self.limit)
             cv2.rectangle(img, (10, h - 30), (10 + int((w - 20) * frac), h - 14), color, -1)
             cv2.rectangle(img, (10, h - 30), (w - 10, h - 14), (255, 255, 255), 1)
-            put(img, f"{'LOCKED - FIRE!' if self.locked else 'LOCK'} {self.lock_s:.1f}/{self.limit:.1f}s  HITS {self.hits}",
+            where = f"  {self.part}" if self.in_box and self.part else ""
+            put(img, f"{'LOCKED - FIRE!' if self.locked else 'LOCK'} {self.lock_s:.1f}/{self.limit:.1f}s{where}  HITS {self.hits}",
                 h - 38, (255, 255, 255), 0.55)
-        if self.point is not None:
+        if self.point is not None and self.mode != "body":
             cx, cy = map(int, self.point)
             cv2.circle(img, (cx, cy), 9, color, 3)
             cv2.circle(img, (cx, cy), 2, color, -1)
@@ -839,7 +979,7 @@ class App:
     def run(self):
         a = self.args
         link = SimGame(a.calib, a.sim_win, mode=a.sim_mode) if a.sim else Link(a)
-        aim = SniperAim(box_w=a.box_w, box_h=a.box_h, limit=a.lock_limit)
+        aim = SniperAim(box_w=a.box_w, box_h=a.box_h, limit=a.lock_limit, mode=a.aim_mode, margin=a.hit_margin)
         mq = None if a.sim else link
         det = MotionDetector(DetectorConfig(k_sigma=a.k))
         up = Uploader(a, mq)
@@ -964,11 +1104,13 @@ class App:
 
                 # ----- video
                 vis = frame.copy()
+                if state == "SNIPER":
+                    aim.draw_zones(vis)  # พื้นที่ที่ยิงโดนได้ ระบายใต้โครงร่าง
                 draw_mp_all(vis, pose.all_points)
                 connected = bool(mq and mq.connected) or a.sim
                 if state == "SNIPER":
                     # คลิปที่อัด: แถบสถานะ + hit box + แถบ lock ครบ
-                    # ภาพสด: แค่โครงร่างกับจุดเล็ง เพราะหน้าเว็บวาด crosshair, HIT ZONE และป้ายสถานะทับเองอยู่แล้ว
+                    # ภาพสด: โครงร่าง + พื้นที่ที่ยิงโดนได้ (หน้าเว็บวาด crosshair, วงเล็ง และป้ายสถานะทับเองอยู่แล้ว)
                     rec_img = vis.copy()
                     draw_overlay(rec_img, state, det, r, cur, caught, fps, infer_ms, connected)
                     aim.draw(rec_img, show_box=True)
@@ -1093,9 +1235,13 @@ def main():
     ap.add_argument("--quality", type=int, default=70)
     ap.add_argument("--sim", action="store_true", help="สลับไฟเองในเครื่อง ไม่ใช้ MQTT")
     ap.add_argument("--sim-mode", choices=["rlgl", "sniper"], default="rlgl", help="(--sim) เกมไหน")
-    ap.add_argument("--box-w", type=float, default=0.22, help="sniper: ความกว้าง hit box (สัดส่วนของภาพ ต้องตรงกับหน้าเว็บ)")
-    ap.add_argument("--box-h", type=float, default=0.34, help="sniper: ความสูง hit box (สัดส่วนของภาพ)")
-    ap.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาที = lock (ยิงโดนได้)")
+    ap.add_argument("--aim-mode", choices=["body", "box"], default="body",
+                    help="sniper: body = crosshair ต้องแตะตัว (หัว ลำตัว แขน ขา) · box = จุดกลางลำตัวอยู่ใน hit box แบบเดิม")
+    ap.add_argument("--hit-margin", type=float, default=0.15,
+                    help="sniper (body): เผื่อระยะรอบตัวกี่ส่วนของความยาวลำตัว (0.15 = 15%%)")
+    ap.add_argument("--box-w", type=float, default=0.22, help="sniper: ความกว้าง hit box ของ --aim-mode box (สัดส่วนของภาพ ต้องตรงกับหน้าเว็บ)")
+    ap.add_argument("--box-h", type=float, default=0.34, help="sniper: ความสูง hit box ของ --aim-mode box (สัดส่วนของภาพ)")
+    ap.add_argument("--lock-limit", type=float, default=0.5, help="sniper: crosshair แตะตัว / อยู่ในกรอบกี่วินาที = lock (กดยิงตอนนี้ = โดน)")
     ap.add_argument("--stream-box", action="store_true", help="sniper: วาดแถบสถานะ + hit box ลงภาพสดด้วย (ปกติหน้าเว็บวาดเอง)")
     ap.add_argument("--calib", type=float, default=5.0, help="(--sim) วินาทีที่ให้ยืนนิ่งตอนเริ่ม")
     ap.add_argument("--backend", default=os.environ.get("RLGL_BACKEND"),

@@ -229,6 +229,10 @@ canvas.chart { width: 100%; height: 130px; display: block; background: var(--bg-
   linear-gradient(var(--red), var(--red)) bottom right / 22px 3px no-repeat, linear-gradient(var(--red), var(--red)) bottom right / 3px 22px no-repeat,
   rgba(255, 59, 78, .08); }
 .scope .hitbox.locked { background-color: rgba(255, 201, 60, .18); }
+/* Pi แบบใหม่: โดน = crosshair แตะตัว (Pi ระบายพื้นที่ที่ยิงโดนได้บนภาพ) → เหลือแค่วงเล็งเล็กตรงกลาง */
+.scope .hitbox.reticle { width: 34px; height: 34px; border: 3px solid var(--red); border-radius: 50%; background: none; }
+.scope .hitbox.reticle.locked { border-color: var(--yellow); background: rgba(255, 201, 60, .25); }
+.scope .hitbox.reticle .hitbox-label { display: none; }
 .scope .hitbox-label { position: absolute; right: 100%; top: -4px; margin-right: 10px; font-family: var(--pixel); font-size: 11px; color: var(--red); white-space: nowrap; }
 .scope .tl { position: absolute; left: 14px; top: 14px; z-index: 3; }
 .scope .tr { position: absolute; right: 14px; top: 14px; z-index: 3; font-family: var(--pixel); font-size: 12px; color: var(--cyan); display: flex; gap: 28px; }

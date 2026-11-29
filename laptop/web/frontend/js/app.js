@@ -51,6 +51,7 @@ const app = {
   bpmAt: null,
   aimAt: null,
   lastHitAt: 0,
+  lastHitPart: null,
   lastMissAt: 0,
   round: null,          // ข้อมูลรอบปัจจุบันจาก /api/rounds/<id>
   broker: null,
@@ -173,7 +174,10 @@ function onMessage(topic, payload, now) {
     loadRound(payload.round_id);
     loadSession();
   }
-  if (topic === T.state && num(payload.hits) && num(before?.hits) && payload.hits > before.hits) app.lastHitAt = now;
+  if (topic === T.state && num(payload.hits) && num(before?.hits) && payload.hits > before.hits) {
+    app.lastHitAt = now;
+    app.lastHitPart = app.latest[T.aim]?.part ?? null;  // ส่วนที่โดน (หัว / ลำตัว / แขน / ขา) จากข้อมูลเล็งล่าสุดของ Pi
+  }
   if (topic === T.state && num(payload.misses) && num(before?.misses) && payload.misses > before.misses) app.lastMissAt = now;
   if (topic === T.state && payload.state === "CALIBRATE" && before?.state !== "CALIBRATE") loadRound(payload.round_id);
   if (topic === T.state) {
@@ -348,11 +352,15 @@ function attachStream(holder, on) {
   holder.prepend(img);
 }
 
-// กรอบ HIT ZONE ต้องตรงกับกรอบที่ Pi ใช้ตัดสิน (สัดส่วนของ "ภาพ" ไม่ใช่ของกล่อง scope)
+// Pi แบบใหม่ (aim.mode = "body"): โดน = crosshair แตะตัว Pi ระบายพื้นที่ที่ยิงโดนได้ลงบนภาพเอง หน้าเว็บวาดแค่วงเล็งเล็กๆ ตรงกลาง
+// Pi แบบเก่า (ไม่มี mode / "box"): กรอบ HIT ZONE ต้องตรงกับกรอบที่ Pi ใช้ตัดสิน (สัดส่วนของ "ภาพ" ไม่ใช่ของกล่อง scope)
 // ภาพแสดงแบบ object-fit: contain จึงมีขอบดำเมื่อสัดส่วนไม่เท่ากัน → คำนวณขนาดภาพที่แสดงจริงแล้วตั้งขนาดกรอบเป็น px
 function fitHitbox(holder, aim) {
   const box = holder && $(".hitbox", holder);
   if (!box) return;
+  const reticle = aim?.mode === "body";
+  box.classList.toggle("reticle", reticle);
+  if (reticle) { box.style.width = ""; box.style.height = ""; return; }
   const img = $("img", holder);
   const bw = num(aim?.box_w) ? aim.box_w : 0.22, bh = num(aim?.box_h) ? aim.box_h : 0.34;
   if (!img || !img.naturalWidth || !holder.clientWidth) {
@@ -710,6 +718,16 @@ function renderHearts(section) {
 }
 
 // ---- 4) sniper
+// ส่วนของตัวที่ crosshair แตะ (aim.part จาก Pi) ภาพเกม 2 กลับซ้าย-ขวา จึงไม่บอกว่าซ้ายหรือขวา
+function partName(part) {
+  if (!part) return "";
+  if (part === "head") return "HEAD";
+  if (part === "torso") return "BODY";
+  if (part.endsWith("_arm")) return "ARM";
+  if (part.endsWith("_leg")) return "LEG";
+  return part.toUpperCase();
+}
+
 function renderSniper() {
   const state = app.latest[T.state];
   const now = Date.now();
@@ -723,11 +741,13 @@ function renderSniper() {
 
   let tag, alert, title, text;
   const armed = fireMode && aim && lock >= limit && aim.in_box;
-  if (justHit) { tag = ["hit", "HIT! −1 LIFE"]; alert = "red"; title = "HIT!"; text = fireMode ? "The sniper fired while you were locked on" : "You stayed in the crosshair too long"; }
-  else if (armed) { tag = ["hit", "LOCKED · FIRE!"]; alert = "red"; title = "LOCKED ON!"; text = "The sniper can fire now · MOVE!"; }
+  const hitPart = partName(app.lastHitPart);
+  const aimPart = aim?.in_box ? partName(aim.part) : "";
+  if (justHit) { tag = ["hit", "HIT! −1 LIFE"]; alert = "red"; title = hitPart ? `HIT! · ${hitPart}` : "HIT!"; text = fireMode ? "The sniper fired while you were locked on" : "You stayed in the crosshair too long"; }
+  else if (armed) { tag = ["hit", "LOCKED · FIRE!"]; alert = "red"; title = aimPart ? `LOCKED · ${aimPart}` : "LOCKED ON!"; text = "The sniper can fire now · MOVE!"; }
   else if (justMiss) { tag = ["safe", "MISSED!"]; alert = "grey"; title = "MISSED!"; text = "The sniper fired too early · keep moving"; }
   else if (!aim) { tag = ["safe", "NO AIM DATA"]; alert = "grey"; title = "WAITING…"; text = "No aim data from the Pi yet"; }
-  else if (aim.in_box) { tag = ["", `! LOCKING ON · ${lock.toFixed(1)} s`]; alert = "yellow"; title = "LOCKING ON!"; text = "MOVE! Get out of the crosshair"; }
+  else if (aim.in_box) { tag = ["", `! LOCKING ON · ${lock.toFixed(1)} s`]; alert = "yellow"; title = aimPart ? `AIM ON ${aimPart}` : "LOCKING ON!"; text = "MOVE! Get out of the crosshair"; }
   else { tag = ["safe", "SAFE"]; alert = "green"; title = "SAFE"; text = "Keep dodging until the time runs out"; }
   $("#sn-alert").className = `hud hud-alert ${alert}`;
   $("#sn-flash").classList.toggle("on", justHit);
