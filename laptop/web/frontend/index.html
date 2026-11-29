@@ -16,6 +16,7 @@
     <nav class="tabs" aria-label="Main">
       <button class="tab active" id="tab-live" data-tab="live">LIVE GAME</button>
       <button class="tab" id="tab-board" data-tab="board">SCOREBOARD</button>
+      <button class="sound-btn" id="sound-toggle" title="Game sound on / off">♪ SOUND ON</button>
     </nav>
     <div class="chips" id="device-chips" aria-label="Devices">
       <span class="chip" data-device="wrist-01"><i></i>ESP WRIST</span>
@@ -137,7 +138,7 @@
       <div class="sniper-grid">
         <div class="panel cam-panel">
           <div class="panel-head"><span class="label" id="sn-scope-label">OPERATOR SCOPE · PI 5 CAMERA</span><span class="label red">LOCK 0.5 s · PRESS TO FIRE</span></div>
-          <div class="scope" data-stream>
+          <div class="scope mirror" data-stream>
             <div class="xh-h"></div><div class="xh-v"></div>
             <div class="hitbox" id="sn-box"><span class="hitbox-label">HIT ZONE</span></div>
             <div class="tl"><span class="lock-tag safe" id="sn-tag">SAFE</span></div>

@@ -199,3 +199,23 @@ def test_an_old_database_gets_the_sniper_columns(tmp_path):
     store = Store(path)
     row = store.round("old")
     assert (row["mode"], row["sniper"], row["shots"], row["shot_log"]) == ("rlgl", None, None, [])
+
+
+# ---------- เสียง ----------
+
+def test_game_sounds_are_served_from_the_sfx_folder(tmp_path):
+    sfx = tmp_path / "sfx"
+    sfx.mkdir()
+    (sfx / "hit.mp3").write_bytes(b"ID3fake")
+    client, _ = make(tmp_path, sfx_dir=sfx)
+    with client:
+        response = client.get("/sfx/hit.mp3")
+        assert response.status_code == 200 and response.content == b"ID3fake"
+        assert client.get("/sfx/none.mp3").status_code == 404
+
+
+def test_the_page_still_works_without_an_sfx_folder(tmp_path):
+    client, _ = make(tmp_path, sfx_dir=tmp_path / "missing")
+    with client:
+        assert client.get("/sfx/hit.mp3").status_code == 404
+        assert client.get("/api/health").status_code == 200

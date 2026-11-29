@@ -557,3 +557,13 @@ table.history td.cause.lose { color: var(--red); }
 .device-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 18px 24px; }
 .device-row .chips { flex: 1; }
 @media (max-width: 1100px) { .game-picker { grid-template-columns: 1fr; } }
+
+/* เกม 2: ภาพกล้องกลับซ้าย-ขวา (เหมือนกระจก) ทั้งภาพสดและคลิป replay */
+[data-stream].mirror img, #d-video.mirror { transform: scaleX(-1); }
+.rot180 [data-stream].mirror img, .rot180 #d-video.mirror { transform: rotate(180deg) scaleX(-1); }
+
+/* ปุ่มเปิด/ปิดเสียง */
+.sound-btn { background: none; border: none; border-bottom: 4px solid transparent; cursor: pointer; padding: 12px 16px;
+  font-family: var(--pixel); font-size: 11px; letter-spacing: 1px; line-height: 1.5; color: var(--green); }
+.sound-btn.off { color: var(--muted); text-decoration: line-through; }
+.sound-btn:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }

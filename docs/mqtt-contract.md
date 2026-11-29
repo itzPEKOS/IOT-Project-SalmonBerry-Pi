@@ -16,7 +16,7 @@
 |---|---|---|---|
 | `rlgl/wrist/imu` | ESP32 #1 | 0 | `acc_rms` (g), `acc_peak` (g), `gyro_rms` (deg/s) |
 | `rlgl/wrist/heartrate` | ESP32 #1 | 0 | `bpm` (ส่งเฉพาะค่า 45-180) |
-| `rlgl/station/camera` | ESP32 #2 | 1 / retain | `pan`, `tilt` (องศา), `facing` = `away`, `turning`, `player` |
+| `rlgl/station/camera` | ESP32 #2 | 1 / retain | `pan`, `tilt` (องศา), `facing` = `player` (กล้องไม่หันหนีแล้ว: servo ไม่หมุนเองทั้งเกม 1 และตอน calibrate จอยหมุนได้เฉพาะ `SNIPER` และตอนว่าง) |
 | `rlgl/station/button` | ESP32 #2 | 1 | `pressed` = 1 |
 | `rlgl/gateway/finish` | finish-01 (ESP32) | 0* | `touched` = 1, `round_id`, `state` (state ตอนแตะ), `elapsed_s` (วินาทีตั้งแต่ไฟเขียวแรกของรอบ, `null` = ยังไม่เริ่ม), `first` (1 = ครั้งแรกของรอบ), `press_count` |
 | `rlgl/gateway/distance` | finish-01 (ESP32) | 0 | `distance_cm` (ไม่มี field นี้เมื่อวัดไม่ได้), `valid` (1/0), `round_id` ส่ง 10 Hz ตอนเล่น, 1 Hz ตอนว่าง |

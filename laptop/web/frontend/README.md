@@ -37,3 +37,21 @@ frontend/
 
 design ใช้ **Press Start 2P** และ **Pixelify Sans** ไฟล์อยู่ใน `fonts/` แล้ว (ดาวน์โหลดจาก repo `google/fonts` บน GitHub เมื่อ 26 พ.ย.) ใช้ได้โดยไม่ต้องต่อ internet
 สัญญาอนุญาตเป็น SIL Open Font License (`fonts/OFL-*.txt`) ต้องเก็บไฟล์สัญญาไว้คู่กับฟอนต์เมื่อแจกต่อ ถ้าไม่มีไฟล์ฟอนต์ หน้าเว็บจะใช้ฟอนต์ของเครื่องแทน
+
+## เสียง
+
+ไฟล์อยู่ที่ `sfx/` (root ของ repo) backend เปิดให้ที่ `/sfx/` ปุ่ม **♪ SOUND ON/OFF** มุมบนขวาเปิดปิดได้ (จำไว้ใน browser นั้น) จอผู้เล่นเปิดเสียงเป็นค่าตั้งต้น จอ `?role=viewer` ปิดไว้ browser จะเริ่มเล่นเสียงหลังคลิกหรือกดปุ่มบนหน้าครั้งแรก
+
+| เมื่อไร | ไฟล์ |
+|---|---|
+| หน้าเลือกเกม, calibrate, scoreboard | `bgm_christmas_1.mp3` → `bgm_christmas_2.mp3` วนไป |
+| เกม 1 ไฟเขียว (หยุดตอนเตือน/ไฟแดง แล้วเล่นต่อจากจุดเดิม) | `bgm_squidgame.mp3` |
+| เกม 2 ช่วง `SNIPER` | `bgm_christmas_3.mp3` |
+| นับ 3-2-1-GO | `count_down.mp3` |
+| sniper ยิง / runner โดน | `shoot.mp3` / `hit.mp3` |
+| จบรอบ: เกม 1 ชนะ / แพ้, เกม 2 (มีผู้ชนะเสมอ) | `win.mp3` / `lose.mp3`, `win.mp3` |
+| กดปุ่มบนหน้าเว็บ | `click.wav` |
+
+## เกม 2 ภาพกลับซ้าย-ขวา
+
+หน้า Sniper, หน้า calibrate ของเกม 2 และคลิป replay ของรอบ sniper แสดงภาพกล้องแบบกระจก (`.mirror` → `scaleX(-1)`) เกม 1 แสดงตามจริง

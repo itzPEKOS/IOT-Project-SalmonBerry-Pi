@@ -44,7 +44,7 @@ GAME_CMD = "rlgl/cmd/game"  # หน้าเว็บสั่ง game engine: 
 OWN_TOPICS = {SUMMARY, MEDIA, MODE, BACKEND_STATUS, SCREEN_STATUS, GAME_CMD}
 GameMode = Literal["rlgl", "sniper"]
 # start = ปุ่มเดียวกับ joystick (calibrate / เริ่มเล่น / เปลี่ยนไฟ), touch = แตะเส้นชัยแทน sensor
-SERVER_PATHS = ("/api", "/clips", "/dev", "/ws", "/docs", "/redoc", "/openapi")  # ไม่ใช่ไฟล์หน้าเว็บ
+SERVER_PATHS = ("/api", "/clips", "/dev", "/ws", "/docs", "/redoc", "/openapi", "/sfx")  # ไม่ใช่ไฟล์หน้าเว็บ
 ROUND_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CHUNK = 1024 * 1024
 QUEUE_LIMIT = 500
@@ -66,6 +66,7 @@ class Settings:
     display_timeout: float = 6.0
     cors_origins: tuple = ()
     web_dir: pathlib.Path | None = None
+    sfx_dir: pathlib.Path | None = None  # เสียงของเกม (โฟลเดอร์ sfx/ ที่ root ของ repo) หน้าเว็บโหลดจาก /sfx/<ชื่อไฟล์>
     stream_url: str | None = None  # ภาพสดจาก Pi (MJPEG ผ่าน HTTP) ที่หน้าเว็บดึงเอง
     grafana_url: str | None = None
     track_cm: int = 300  # ระยะจาก ultrasonic ถึงเส้นเริ่ม ใช้คิดความคืบหน้าบนหน้าเว็บ
@@ -115,6 +116,7 @@ class Settings:
             dev_mode=values.get("RLGL_DEV") == "1",
             cors_origins=tuple(o.strip() for o in values.get("RLGL_CORS_ORIGINS", "").split(",") if o.strip()),
             web_dir=WEB_DIR / "frontend",
+            sfx_dir=pathlib.Path(values.get("RLGL_SFX_DIR") or LAPTOP_DIR.parent / "sfx"),
             stream_url=values.get("RLGL_STREAM_URL") or None,
             grafana_url=values.get("RLGL_GRAFANA_URL") or None,
             track_cm=int(values.get("RLGL_TRACK_CM") or 300),
@@ -628,6 +630,8 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
 
     if not clips.cloud:
         app.mount("/clips", StaticFiles(directory=clips.folder), name="clips")
+    if settings.sfx_dir and settings.sfx_dir.is_dir():
+        app.mount("/sfx", StaticFiles(directory=settings.sfx_dir), name="sfx")
     if settings.web_dir and (settings.web_dir / "index.html").exists():
         app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
     return app

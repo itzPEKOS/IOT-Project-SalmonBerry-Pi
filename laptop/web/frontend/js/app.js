@@ -8,6 +8,7 @@ import {
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
 import { bpmChart, timelineChart } from "./charts.js";
+import { Sound, musicFor } from "./sound.js";
 
 const params = new URLSearchParams(location.search);
 const ROLE = params.get("role") === "viewer" ? "viewer" : "display";
@@ -27,6 +28,9 @@ const T = {
   distance: "rlgl/gateway/distance", vision: "rlgl/gateway/vision", aim: "rlgl/sniper/aim",
   camera: "rlgl/station/camera",
 };
+
+// เสียง: จอผู้เล่นเปิดเสียงเป็นค่าตั้งต้น จอคนดูปิดไว้ (กดปุ่ม SOUND ที่มุมบนเปลี่ยนได้ และจำไว้ใน browser นั้น)
+const sound = new Sound({ enabled: ROLE === "display" });
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -135,8 +139,32 @@ function currentRoundId() {
   return app.latest[T.state]?.round_id ?? null;
 }
 
+// เสียงตามเหตุการณ์ในเกม (เฉพาะข้อความสด ไม่เล่นตอนเพิ่งต่อเข้ามาแล้วได้ snapshot)
+function soundFor(before, payload) {
+  const was = before?.round_id === payload.round_id ? before?.state : null;
+  const state = payload.state;
+  if (state === "COUNTDOWN" && was !== "COUNTDOWN") {
+    // count_down.mp3 เริ่มพร้อมเลข 3 (หลัง animation intro_s)
+    const lead = num(payload.starts_in_s) && num(payload.count_s) ? payload.starts_in_s - payload.count_s : 0;
+    sound.play("countdown", Math.max(0, lead * 1000));
+  } else if (was === "COUNTDOWN" && state !== "COUNTDOWN" && !PLAYING.includes(state)) {
+    sound.cancelScheduled();  // ยกเลิกรอบระหว่างนับถอยหลัง
+  }
+  if (before?.round_id === payload.round_id) {
+    const shotsUp = num(payload.shots) && num(before?.shots) && payload.shots > before.shots;
+    const hitsUp = num(payload.hits) && num(before?.hits) && payload.hits > before.hits;
+    if (shotsUp) sound.play("shoot");
+    if (hitsUp) sound.play("hit", shotsUp ? 150 : 0);
+  }
+  if ((state === "WIN" || state === "GAME_OVER") && was && was !== state) {
+    // sniper มีผู้ชนะเสมอ (runner รอด หรือ sniper ยิงครบ) → เสียงชนะ, เกม 1 แพ้ → เสียงแพ้
+    sound.play(payload.mode === "sniper" || state === "WIN" ? "win" : "lose", 300);
+  }
+}
+
 function onMessage(topic, payload, now) {
   const before = app.latest[T.state];
+  if (topic === T.state) soundFor(before, payload);
   if (topic === T.state && before?.round_id !== payload.round_id) {
     for (const key of [T.result, T.summary, T.media, T.calibration, T.aim]) delete app.latest[key];
     app.round = null;
@@ -187,6 +215,15 @@ function render() {
   renderChips();
   renderSubline();
   if (app.tab === "live") renderLive();
+  sound.apply(musicFor({ tab: app.tab, screen: app.screen, state: state?.state }));
+  renderSoundButton();
+}
+
+function renderSoundButton() {
+  const button = $("#sound-toggle");
+  const text = sound.enabled ? "♪ SOUND ON" : "♪ SOUND OFF";
+  if (button.textContent !== text) button.textContent = text;
+  button.classList.toggle("off", !sound.enabled);
 }
 
 function deviceStatus(id) {
@@ -501,6 +538,8 @@ function renderCalibrate() {
   const state = app.latest[T.state];
   const ready = state.state === "READY";
   const failed = state.state === "CALIBRATE_FAILED";
+  // เกม 2 แสดงภาพกล้องกลับซ้าย-ขวา (เหมือนกระจก) ตั้งแต่ calibrate
+  $("#v-calibrate [data-stream]").classList.toggle("mirror", (state.mode || app.session.mode) === "sniper");
   $("#v-calibrate [data-stepper]").innerHTML = stepper(ready ? 3 : 2);
   const roundId = currentRoundId();
   const cal = app.latest[T.calibration]?.round_id === roundId ? app.latest[T.calibration] : null;
@@ -1193,6 +1232,7 @@ function renderDetail() {
   for (const id of ["#d-play", "#d-jump", "#d-slow", "#d-prev", "#d-next"]) $(id).disabled = !d.video_url;
 
   const duel = d.mode === "sniper";
+  video.classList.toggle("mirror", duel);  // คลิปเกม 2 กลับซ้าย-ขวาเหมือนภาพตอนเล่น
   $("#d-replay-label").textContent = duel ? "REPLAY · WHEN WAS THE RUNNER SHOT?" : "REPLAY · WHERE DID YOU MOVE?";
   $("#d-lanes").hidden = !duel;
   $("#d-shots").hidden = !duel;
@@ -1259,6 +1299,10 @@ function setGrafana(d) {
 
 // ---------------------------------------------------------------- events
 function bindEvents() {
+  // เสียง: browser ให้เล่นได้หลังผู้ใช้คลิกหรือกดปุ่มครั้งแรก, ปุ่มทุกปุ่มมีเสียงคลิก
+  for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => sound.unlock(), true);
+  document.addEventListener("click", (e) => { if (e.target.closest("button:not(:disabled)")) sound.play("click"); }, true);
+  $("#sound-toggle").addEventListener("click", () => { sound.setEnabled(!sound.enabled); schedule(); });
   $$(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
   $$(".subtab").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.sub === "detail") { const last = app.board.overview?.last; if (last && !app.board.detailId) return openDetail(last.round_id); }

@@ -411,3 +411,16 @@ test("previous and next shot from the playhead", () => {
   assert.equal(nearShot(shots, 0, -1), null);
   assert.equal(nearShot(shots, 21.4, 1), null);
 });
+
+// ---------- เสียง ----------
+import { musicFor } from "../../frontend/js/sound.js";
+
+test("background music follows the screen and pauses on red light", () => {
+  assert.deepEqual(musicFor({ tab: "board", screen: null }), { track: "lobby", pause: false });
+  assert.deepEqual(musicFor({ tab: "live", screen: "setup" }), { track: "lobby", pause: false });
+  assert.deepEqual(musicFor({ tab: "live", screen: "play", state: "GREEN_LIGHT" }), { track: "rlgl", pause: false });
+  assert.deepEqual(musicFor({ tab: "live", screen: "play", state: "RED_LIGHT" }), { track: "rlgl", pause: true });
+  assert.deepEqual(musicFor({ tab: "live", screen: "play", state: "COUNTDOWN" }), { track: "rlgl", pause: true });
+  assert.deepEqual(musicFor({ tab: "live", screen: "sniper", state: "SNIPER" }), { track: "sniper", pause: false });
+  assert.deepEqual(musicFor({ tab: "live", screen: "duel", state: "GAME_OVER" }), { track: null, pause: false });
+});
