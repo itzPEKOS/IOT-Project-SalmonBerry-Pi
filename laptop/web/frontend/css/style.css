@@ -360,3 +360,6 @@ table.history td.cause.lose { color: var(--red); }
 .ops .hint { color: var(--muted); font-size: 14px; }
 .ops .msg { color: var(--red); font-size: 14px; }
 .cal-status .ops { margin: 16px 0 0; }
+
+/* กล้องติดกลับหัว: backend ตั้ง RLGL_STREAM_ROTATE=180 */
+.rot180 [data-stream] img, .rot180 #d-video, .rot180 #modal-video { transform: rotate(180deg); }

@@ -240,8 +240,8 @@ class Engine:
             return self.distance_count > 0
         if name == "touch":  # touch ส่งข้อมูลเฉพาะตอนแตะ จึงเช็กได้แค่ว่า ESP เส้นชัย online
             return bool(self.devices.get(FINISH_ID))
-        if name == "station":
-            return bool(self.devices.get(STATION_ID))
+        if name == "station":  # joystick + servo: ESP สถานีเดิม หรือ ESP เส้นชัยที่รวมไว้แล้ว
+            return bool(self.devices.get(STATION_ID) or self.devices.get(FINISH_ID))
         return False
 
     def sensor_checks(self, done):

@@ -726,3 +726,13 @@ def test_camera_only_ignores_the_wrist():
         engine.message(IMU, {"acc_peak": 0.9, "gyro_rms": 150})
     engine.tick()
     assert sent(out, RESULT) == []
+
+
+def test_the_joystick_on_the_finish_esp_counts_as_the_station():
+    # joystick + servo ย้ายจาก ESP สถานี (station-01) ไปอยู่ ESP เส้นชัย (finish-01)
+    engine, clock, out = make(sensors=("camera", "station"))
+    start(engine, clock, out)
+    online(engine, "finish-01")
+    run_with_sensors(engine, clock, 5.05)
+    assert sent(out, CALIBRATION)[-1]["check_station"] == "ok"
+    assert engine.state == "READY"

@@ -68,6 +68,7 @@ class Settings:
     stream_url: str | None = None  # ภาพสดจาก Pi (MJPEG ผ่าน HTTP) ที่หน้าเว็บดึงเอง
     grafana_url: str | None = None
     track_cm: int = 300  # ระยะจาก ultrasonic ถึงเส้นเริ่ม ใช้คิดความคืบหน้าบนหน้าเว็บ
+    stream_rotate: int = 0  # หมุนภาพสดและคลิปบนหน้าเว็บ (0 หรือ 180 ถ้ากล้องติดกลับหัว)
     # วิดีโอ: ตั้ง Supabase แล้วจะเก็บใน cloud อย่างเดียว ถ้าไม่ตั้งจะเก็บใน clips_dir
     supabase_url: str | None = None
     supabase_key: str | None = None
@@ -113,6 +114,7 @@ class Settings:
             stream_url=values.get("RLGL_STREAM_URL") or None,
             grafana_url=values.get("RLGL_GRAFANA_URL") or None,
             track_cm=int(values.get("RLGL_TRACK_CM") or 300),
+            stream_rotate=180 if (values.get("RLGL_STREAM_ROTATE") or "").strip() == "180" else 0,
             supabase_url=values.get("SUPABASE_URL") or None,
             supabase_key=values.get("SUPABASE_SERVICE_KEY") or None,
             supabase_bucket=values.get("SUPABASE_BUCKET") or "clips",
@@ -444,7 +446,7 @@ def create_app(settings, publisher=None, clips=None):
     @app.get("/api/config")
     async def web_config():
         return {"stream_url": settings.stream_url, "grafana_url": settings.grafana_url,
-                "track_cm": settings.track_cm}
+                "track_cm": settings.track_cm, "stream_rotate": settings.stream_rotate}
 
     def session():
         stats = store.player_stats(hub.player_name, hub.mode) if hub.player_name else None

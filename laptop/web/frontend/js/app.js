@@ -16,7 +16,9 @@ const GO_FLASH_MS = 900;   // โชว์ "GO!" ค้างหลังไฟ�
 const BUSY = ["CALIBRATE", "CALIBRATE_FAILED", "READY", "COUNTDOWN", ...PLAYING];
 const AIM_STALE_MS = 1500;
 const HIT_FLASH_MS = 1800;
-const DEVICES = [["wrist-01", "ESP32 #1"], ["station-01", "ESP32 #2"], ["gateway-01", "PI 5"], ["broker", "BROKER"]];
+// ชิปสถานะการเชื่อมต่อ (rlgl/status/<id>) เฉพาะอุปกรณ์ที่ใช้จริง: ESP สถานี (station-01) ไม่มีแล้ว
+// joystick + servo ย้ายไปอยู่ ESP เส้นชัย (finish-01)
+const DEVICES = [["wrist-01", "ESP WRIST"], ["finish-01", "ESP FINISH"], ["gateway-01", "PI CAMERA"], ["broker", "BROKER"]];
 const T = {
   state: "rlgl/game/state", result: "rlgl/game/result", summary: "rlgl/game/summary", media: "rlgl/game/media",
   mode: "rlgl/game/mode", calibration: "rlgl/game/calibration", heart: "rlgl/wrist/heartrate",
@@ -415,12 +417,12 @@ function renderControls() {
 
 // ---- 2) calibrate (เช็ก sensor) → READY หรือ CALIBRATE_FAILED
 const SENSOR_ROWS = [
-  ["imu", "Wrist motion (MPU6050)", "ESP32 #1 · gyro + accelerometer"],
-  ["heart", "Heart rate (KY-039)", "ESP32 #1 · finger sensor"],
+  ["imu", "Wrist motion (MPU6050)", "ESP wrist · gyro + accelerometer"],
+  ["heart", "Heart rate (KY-039)", "ESP wrist · finger sensor"],
   ["camera", "Camera (MediaPipe)", "Pi 5 · sees your whole body"],
-  ["distance", "Distance (ultrasonic)", "ESP32 finish · HC-SR04"],
-  ["touch", "Finish touch", "ESP32 finish · metal plate"],
-  ["station", "Joystick + servo", "ESP32 #2 · camera station"],
+  ["distance", "Distance (ultrasonic)", "ESP finish · ultrasonic"],
+  ["touch", "Finish touch", "ESP finish · metal plate"],
+  ["station", "Joystick + servo", "ESP finish · button + camera servo"],
 ];
 const CHECK_CLASS = { ok: "ok", wait: "wait", fail: "bad", off: "off" };
 
@@ -956,6 +958,10 @@ function bindEvents() {
     if (cmd) sendCmd(cmd);
   });
   $("#modal-slow").addEventListener("click", () => toggleSlow($("#modal-video"), $("#modal-slow")));
+  $("#modal-video").addEventListener("click", (e) => {
+    if (e.currentTarget.controls) return;  // มีปุ่มควบคุมของเบราว์เซอร์อยู่แล้ว
+    if (e.currentTarget.paused) e.currentTarget.play().catch(() => {}); else e.currentTarget.pause();
+  });
 
   $$("[data-lb]").forEach((b) => b.addEventListener("click", () => { app.board.lbMode = b.dataset.lb; loadBoard(); }));
   $("#last-open").addEventListener("click", () => { const last = app.board.overview?.last; if (last) openDetail(last.round_id); });
@@ -992,6 +998,11 @@ async function start() {
   fillSprites();
   bindEvents();
   try { app.config = { ...app.config, ...(await api("/api/config")) }; } catch { /* ใช้ค่าตั้งต้น */ }
+  // กล้องติดกลับหัว (RLGL_STREAM_ROTATE=180): หมุนภาพสดและคลิปบนหน้าเว็บ
+  const upsideDown = app.config.stream_rotate === 180;
+  document.body.classList.toggle("rot180", upsideDown);
+  // ปุ่มควบคุมของ <video> จะกลับหัวตามภาพ จึงซ่อนไว้ แล้วให้คลิกที่วิดีโอเพื่อเล่น/หยุดแทน
+  $("#modal-video").controls = !upsideDown;
   connect();
   pollHealth();
   setInterval(pollHealth, 5000);

@@ -5,7 +5,9 @@
  * Sensors : เซนเซอร์สัมผัสโลหะ KY-036 ที่เส้นชัย   DO -> GPIO5 (AO -> GPIO4 ไม่ได้ใช้ในโค้ด)
  *           Ultrasonic (ขา SDA/SCL ใช้แบบ GPIO)  ECHO (SDA) -> GPIO6, TRIG (SCL) -> GPIO7
  *           Joystick                             แกน Y -> GPIO1 (ADC1), ปุ่ม SW -> GPIO16
- *           Servo กล้อง (เกม 2)                  สายสีส้ม -> GPIO8
+ *           Servo กล้อง                          สายสีส้ม -> GPIO8
+ *                                                เกม 1: หันตามไฟ (ไฟเขียว = หันหนี, ช่วงเตือน/ไฟแดง = หันหา)
+ *                                                เกม 2: หมุนตามแกน Y ของจอย
  *
  * Publish : rlgl/gateway/distance   10 Hz ตอนเล่น, 1 Hz ตอนว่าง   {distance_cm, valid, round_id}
  *           rlgl/gateway/finish     ทุกครั้งที่แตะ (กันเด้ง 500 ms)
@@ -39,6 +41,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include <string.h>
+#include <math.h>
 
 // ===================== CONFIG (แก้ตรงนี้) =====================
 const char* WIFI_SSID = "PAI";
@@ -76,7 +79,12 @@ const int  JOY_STEP_DIV   = 400;         // ยิ่งน้อยยิ่ง
 const bool JOY_INVERT     = false;       // true = ดันขึ้นแล้วหมุนกลับทาง
 const int  SERVO_MIN_DEG  = 0;
 const int  SERVO_MAX_DEG  = 180;
-const int  SERVO_HOME_DEG = 90;          // มุมตอนเริ่ม / นอกเกม 2
+const int  SERVO_HOME_DEG = 90;          // มุมตอนเปิดเครื่อง
+// เกม 1: กล้องหันตามไฟ (กดปุ่ม → engine เปลี่ยน state → servo หมุนตาม state)
+const int  SERVO_FACE_DEG = 90;          // หันหาผู้เล่น: calibrate, ไฟแดง, ช่วงรอ
+const int  SERVO_AWAY_DEG = 0;           // หันหนีผู้เล่น: ไฟเขียว
+const uint32_t SERVO_TURN_MS = 1200;     // เวลาหมุนจากหันหนีไปหันหา ต้องน้อยกว่าช่วงเตือน 1.5 วิ
+                                         // (Pi เก็บท่าตั้งต้นทันทีที่เข้าไฟแดง กล้องต้องหยุดนิ่งก่อน)
 
 #define DEBUG_SERIAL 1  // 1 = พิมพ์ระยะ/การแตะ/จอยลง Serial Monitor
 // ==============================================================
@@ -137,6 +145,7 @@ bool     swPrev = HIGH;
 uint32_t lastSwMs = 0, buttonSeq = 0;
 int      joyCenter = 2048;      // วัดตอนเปิดเครื่อง (ปล่อยจอยไว้ตรงกลาง)
 int      servoAngle = SERVO_HOME_DEG, lastPubAngle = -1;
+float    servoPos = SERVO_HOME_DEG;     // มุมแบบทศนิยมสำหรับหมุนช้า ๆ (servoAngle = ค่าที่สั่ง servo จริง)
 uint32_t lastServoMs = 0, lastCameraPubMs = 0, cameraSeq = 0;
 
 uint32_t lastMqttTry = 0;
@@ -398,18 +407,34 @@ void publishCamera(uint32_t nowMs, bool force) {
   lastPubAngle = servoAngle;
   char ts[24], msg[200];
   formatTsAt(nowMs, ts, sizeof ts);
-  snprintf(msg, sizeof msg, "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,\"pan\":%d,\"tilt\":90,\"facing\":\"player\"}",
-           DEVICE_ID, (unsigned long)++cameraSeq, ts, servoAngle);
+  // facing ตาม docs/mqtt-contract.md: away = หันหนี, turning = กำลังหัน, player = หันหาผู้เล่น
+  const char* facing = servoAngle == SERVO_AWAY_DEG ? "away" : servoAngle == SERVO_FACE_DEG ? "player" : "turning";
+  if (stateIs("SNIPER")) facing = "player";
+  snprintf(msg, sizeof msg, "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,\"pan\":%d,\"tilt\":90,\"facing\":\"%s\"}",
+           DEVICE_ID, (unsigned long)++cameraSeq, ts, servoAngle, facing);
   mqtt.publish(TOPIC_CAMERA, msg, true);           // retain: หน้าเว็บที่เพิ่งเปิดเห็นมุมล่าสุด
+}
+
+// เกม 1: มุมที่กล้องควรหันตาม state (หมุนตาม state ไม่ใช่ตามปุ่ม: กดจาก joystick, เว็บ หรือ engine ก็หันเหมือนกัน)
+int targetAngleForState() {
+  if (stateIs("GREEN_LIGHT")) return SERVO_AWAY_DEG;   // ไฟเขียว: หันหนี ให้ผู้เล่นเดิน
+  return SERVO_FACE_DEG;                               // ช่วงเตือน, ไฟแดง, calibrate, รอ: หันหาผู้เล่น
 }
 
 void handleServo(uint32_t nowMs) {
   if (nowMs - lastServoMs < SERVO_EVERY_MS) return;
   lastServoMs = nowMs;
-  if (!stateIs("SNIPER")) {                        // นอกเกม 2: กลับมุมตั้งต้นแล้วหยุด
-    if (servoAngle != SERVO_HOME_DEG) {
-      servoAngle = SERVO_HOME_DEG;
+  if (!stateIs("SNIPER")) {                        // เกม 1 และช่วงอื่น: ค่อย ๆ หมุนไปมุมของ state
+    int target = targetAngleForState();
+    if (servoAngle != target) {
+      // ความเร็วคงที่: หมุนจากหันหนีไปหันหาครบใน SERVO_TURN_MS (เก็บมุมเป็นทศนิยม ไม่ให้ปัดแล้วช้าลง)
+      float span = abs(SERVO_FACE_DEG - SERVO_AWAY_DEG);
+      float step = span * SERVO_EVERY_MS / SERVO_TURN_MS;
+      if (fabsf(target - servoPos) <= step) servoPos = target;
+      else servoPos += target > servoPos ? step : -step;
+      servoAngle = (int)lroundf(servoPos);
       camServo.write(servoAngle);
+      publishCamera(nowMs, servoAngle == target);  // ส่งมุมสุดท้ายเสมอ ระหว่างทางส่งไม่เกิน 5 ครั้ง/วิ
     }
     return;
   }
@@ -419,6 +444,7 @@ void handleServo(uint32_t nowMs) {
   int next = constrain(servoAngle + d / JOY_STEP_DIV, SERVO_MIN_DEG, SERVO_MAX_DEG);   // ดันมาก = หมุนเร็ว
   if (next != servoAngle) {
     servoAngle = next;
+    servoPos = next;
     camServo.write(servoAngle);
   }
   publishCamera(nowMs, false);
