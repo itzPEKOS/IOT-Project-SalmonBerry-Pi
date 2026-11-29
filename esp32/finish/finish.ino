@@ -426,9 +426,10 @@ int targetAngleForState() {
   return 0; // ช่วงเตือน, ไฟแดง, calibrate, รอ: หันหาผู้เล่น
 }
 
+// กล้องไม่หมุนเองเลย (ทั้ง calibrate, นับถอยหลัง และตอนเล่นเกม 1) หมุนได้เฉพาะตอน SNIPER ด้วยจอย
+// อยากให้เกม 1 หันหนีตอนไฟเขียวอีก: เปลี่ยนเป็น return stateIs("GREEN_LIGHT") || stateIs("TRANSITION") || stateIs("RED_LIGHT");
 bool isRlglServoState() {
-  return stateIs("CALIBRATE") || stateIs("COUNTDOWN") || stateIs("GREEN_LIGHT") ||
-         stateIs("TRANSITION") || stateIs("RED_LIGHT");
+  return false;
 }
 
 void handleServo(uint32_t nowMs) {
