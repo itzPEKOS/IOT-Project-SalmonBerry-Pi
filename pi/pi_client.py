@@ -21,9 +21,10 @@ pi_client.py: งานฝั่ง Pi (gateway) สำหรับโหมด 
                                 ended_at (วินาทีในคลิปที่เกมจบ), duration, result, reason, part, joint, motion_score,
                                 clip_started_at / moved_ts (epoch ms)  → หน้าเว็บตั้ง video.currentTime = moved_at ได้เลย
     rlgl/sniper/aim      QoS 0  โหมด Sniper (state SNIPER) ~10 ครั้ง/วินาที: in_box (1/0), lock_s, lock_limit_s, offset_px, part,
-                                player_seen, x, y (จุดกลางลำตัว 0-1), box_w, box_h, locked (1 = ครบเวลา = โดนยิง)
+                                player_seen, x, y (จุดกลางลำตัว 0-1), box_w, box_h, locked (1 = lock ครบเวลา พร้อมยิง)
                                 กรอบ hit box อยู่กลางภาพ กว้าง 22% สูง 34% (เท่ากับที่หน้าเว็บวาด)
-                                game engine นับ hit เมื่อ lock_s ถึง lock_limit_s และต้องหลุดกรอบก่อนนับครั้งถัดไป
+                                ยิง: คนคุมกดปุ่ม joystick → game engine ดูข้อความนี้ล่าสุด lock ครบ = โดน ไม่ครบ = พลาด
+                                (engine --auto-fire = โดนเองเมื่อ lock ครบ) โดนแล้วต้องหลุดกรอบก่อนถึงโดนนัดถัดไป
     rlgl/status/<device_id>  QoS 1 retain  status = online / offline (offline ส่งโดย broker อัตโนมัติถ้าหลุด = LWT)
 รับ:
     rlgl/game/state      {"state": "CALIBRATE" | "GREEN_LIGHT" | "TRANSITION" | "RED_LIGHT" | "WIN" | "GAME_OVER" | "IDLE", "round_id": "r012"}
@@ -221,7 +222,8 @@ class Link:
 
 
 class SniperAim:
-    """โหมด Sniper: คนคุม joystick หันกล้องเล็งผู้เล่น ถ้าจุดกลางลำตัวอยู่ใน hit box กลางภาพต่อเนื่องครบ limit วินาที = โดนยิง
+    """โหมด Sniper: คนคุม joystick หันกล้องเล็งผู้เล่น ถ้าจุดกลางลำตัวอยู่ใน hit box กลางภาพต่อเนื่องครบ limit วินาที = lock
+    (พร้อมยิง) แล้วคนคุมกดปุ่มยิง game engine เป็นคนตัดสินว่าโดนไหม Pi แค่รายงาน
     hit box กว้าง box_w สูง box_h ของภาพ (ค่าเริ่มต้นเท่ากับกรอบ HIT ZONE ที่หน้าเว็บวาด: 22% x 34%)
     หลุดกรอบหรือมองไม่เห็นตัวสั้นๆ ไม่เกิน grace วินาที ไม่รีเซ็ตเวลา (กันโมเดลพลาดบางเฟรม) แต่เวลาก็ไม่เดินต่อ"""
     TORSO = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder", "l_hip", "r_hip")]
@@ -234,9 +236,10 @@ class SniperAim:
 
     def reset(self):
         self.lock_t0 = self.last_in = None
-        self.lock_s, self.in_box, self.locked, self.hits = 0.0, False, False, 0
+        self.lock_s, self.in_box, self.locked, self.hits = 0.0, False, False, 0  # hits = ค่าจาก game engine
         self.point = self.part = None
         self.offset_px = None
+        self.shots = 0
         self.next_pub = 0.0
         self.last = None
 
@@ -253,7 +256,7 @@ class SniperAim:
         return None
 
     def update(self, t, cur, shape):
-        """เรียกทุกเฟรมตอน SNIPER คืน (ข้อความที่ควรส่งตอนนี้ หรือ None, เพิ่งโดนยิงไหม)"""
+        """เรียกทุกเฟรมตอน SNIPER คืน (ข้อความที่ควรส่งตอนนี้ หรือ None, เพิ่ง lock ครบไหม)"""
         h, w = shape[:2]
         p = self.body_point(cur)
         was_in = self.in_box
@@ -274,10 +277,9 @@ class SniperAim:
             self.lock_t0, self.lock_s = None, 0.0   # หลุดกรอบจริง → เริ่มนับใหม่ และพร้อมโดนยิงครั้งถัดไป
             self.locked = False
         self.in_box = inside
-        just_hit = False
+        just_hit = False  # = เพิ่ง lock ครบ (พร้อมยิง)
         if self.lock_s >= self.limit and not self.locked:
             self.locked, just_hit = True, True
-            self.hits += 1
         msg = {"in_box": int(inside), "lock_s": round(self.lock_s, 2), "lock_limit_s": self.limit,
                "offset_px": None if self.offset_px is None else round(self.offset_px),
                "part": self.part, "player_seen": int(p is not None), "locked": int(self.locked),
@@ -301,7 +303,8 @@ class SniperAim:
             frac = min(1.0, self.lock_s / self.limit)
             cv2.rectangle(img, (10, h - 30), (10 + int((w - 20) * frac), h - 14), color, -1)
             cv2.rectangle(img, (10, h - 30), (w - 10, h - 14), (255, 255, 255), 1)
-            put(img, f"LOCK {self.lock_s:.1f}/{self.limit:.1f}s  HITS {self.hits}", h - 38, (255, 255, 255), 0.55)
+            put(img, f"{'LOCKED - FIRE!' if self.locked else 'LOCK'} {self.lock_s:.1f}/{self.limit:.1f}s  HITS {self.hits}",
+                h - 38, (255, 255, 255), 0.55)
         if self.point is not None:
             cx, cy = map(int, self.point)
             cv2.circle(img, (cx, cy), 9, color, 3)
@@ -870,6 +873,19 @@ class App:
 
                 # ----- game state from engine (or --sim)
                 msg = link.take_state()
+                if msg and state == "SNIPER" and msg.get("state") in ("SNIPER", "GAME_OVER", "WIN"):
+                    # game engine เป็นคนตัดสินว่ายิงโดน: ดูจำนวน hits / shots ใน state
+                    hits, shots = msg.get("hits"), msg.get("shots")
+                    if isinstance(hits, int) and hits > aim.hits:
+                        for _ in range(hits - aim.hits):
+                            print(f"  >>> HIT! โดนยิง (ครั้งที่ {hits}) ชีวิตเหลือ {msg.get('lives')}")
+                            if rec is not None:
+                                rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
+                        aim.hits = hits
+                    elif isinstance(shots, int) and shots > aim.shots and msg.get("last_shot") == "miss":
+                        print(f"  ... ยิงพลาด (นัดที่ {shots})")
+                    if isinstance(shots, int):
+                        aim.shots = shots
                 if msg and msg.get("state") and msg["state"] != state:
                     new = msg["state"]
                     rid = msg.get("round_id", rid)
@@ -931,10 +947,12 @@ class App:
                     if aim_msg is not None and mq:
                         mq.publish("rlgl/sniper/aim", aim_msg, qos=0)
                     if just_hit:
-                        print(f"  >>> HIT #{aim.hits}: {aim.part} อยู่ในกรอบครบ {aim.limit:.1f} s")
-                        if rec is not None:
-                            rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
-                        if a.sim:
+                        print(f"  LOCKED: {aim.part} อยู่ในกรอบครบ {aim.limit:.1f} s → กดปุ่มยิงได้")
+                        if a.sim:  # --sim ไม่มีคนคุม: ยิงให้เองทันทีที่ lock ครบ
+                            aim.hits += 1
+                            print(f"  >>> HIT! (sim ยิงเอง) ครั้งที่ {aim.hits}")
+                            if rec is not None:
+                                rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
                             link.hit()
                 if r.triggered:
                     caught = {"part": r.part, "joint": r.joint, "score": r.score}

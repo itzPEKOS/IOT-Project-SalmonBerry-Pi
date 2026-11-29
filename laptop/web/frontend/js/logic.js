@@ -259,7 +259,7 @@ export function whatHappened(timeline, trackCm) {
   timeline.hits.forEach((hit, index) => {
     const lives = hit.lives;
     rows.push({ t: hit.t, kind: "bad", title: `Hit ${index + 1} - ${lives} ${lives === 1 ? "life" : "lives"} left`,
-      detail: "Torso stayed in the crosshair" });
+      detail: "Locked on and shot by the sniper" });
   });
   if (result && timeline.end !== null) {
     const sniper = timeline.mode === "sniper";

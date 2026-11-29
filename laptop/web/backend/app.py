@@ -291,7 +291,7 @@ class ModeChoice(BaseModel):
 
 
 class GameCommand(BaseModel):
-    cmd: Literal["start", "abort", "green", "red", "touch"]
+    cmd: Literal["start", "abort", "green", "red", "touch", "fire"]
 
 
 class DevMessage(BaseModel):

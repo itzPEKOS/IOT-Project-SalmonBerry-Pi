@@ -55,14 +55,15 @@ backend ตั้ง LWT ให้ `backend-01` เท่านั้น game en
 
 ## โหมด Sniper
 
-คนคุม joystick เล็งกล้อง pan-tilt ถ้าลำตัวผู้เล่นอยู่ในกรอบกลางภาพครบ 1 วินาที = โดนยิง 1 ครั้ง ผู้เล่นมี 3 ชีวิตและ 60 วินาทีเพื่อไปแตะปุ่ม (metal touch) ชนะเมื่อแตะปุ่ม คนคุมชนะเมื่อยิงครบ 3 ครั้งหรือหมดเวลา
+คนคุม joystick เล็งกล้อง pan-tilt ถ้าลำตัวผู้เล่นอยู่ในกรอบกลางภาพครบ 1 วินาที = **LOCK** แล้วคนคุม**กดปุ่ม joystick ยิง** (lock ครบตอนกด = โดน 1 ครั้ง, ยังไม่ครบ = พลาด, ยิงได้ทุก 0.5 วินาที, โดนแล้วผู้เล่นต้องหลุดกรอบก่อนจึงโดนนัดถัดไป; engine `--auto-fire` = โดนเองเมื่อ lock ครบแบบเดิม) ผู้เล่นมี 3 ชีวิตและ 60 วินาทีเพื่อไปแตะปุ่ม (metal touch) ชนะเมื่อแตะปุ่ม คนคุมชนะเมื่อยิงครบ 3 ครั้งหรือหมดเวลา
 
 | Topic | ผู้ส่ง | QoS / retain | field |
 |---|---|---|---|
 | `rlgl/game/mode` | backend | 1 / retain | `mode` = `rlgl` หรือ `sniper` (เลือกจากหน้าเว็บ) game engine อ่านค่านี้ก่อนเริ่มรอบ |
-| `rlgl/game/state` | game | 1 / retain | เพิ่ม `mode` ทุกโหมด, state ระหว่างเล่น sniper คือ `SNIPER` และเพิ่ม `lives`, `hits`, `dodges` (ส่งทันทีเมื่อโดนยิง) |
+| `rlgl/game/state` | game | 1 / retain | เพิ่ม `mode` ทุกโหมด, state ระหว่างเล่น sniper คือ `SNIPER` และเพิ่ม `lives`, `hits`, `dodges`, `shots` (ยิงไปกี่นัด), `misses`, `last_shot` (`hit` / `miss`) ส่งทันทีเมื่อยิง |
+| `rlgl/station/button` / `rlgl/cmd/game` | ESP / backend | 1 | ระหว่าง `SNIPER` ปุ่ม joystick = ยิง (`rlgl/cmd/game` `{"cmd": "fire"}` ก็ได้, บน engine กด `f`) |
 | `rlgl/sniper/aim` | vision (`pi/pi_client.py`) | 0 | `round_id`, `in_box` (1/0), `lock_s`, `lock_limit_s` (1.0), `offset_px`, `part` (`torso` หรือ `head`) ส่ง 10 ครั้ง/วินาทีระหว่าง `SNIPER` และส่งทันทีเมื่อเข้า/ออกกรอบ เพิ่ม `player_seen` (1/0), `locked` (1 = ครบเวลาแล้ว), `x`, `y` (จุดเล็งในภาพ 0-1), `box_w`, `box_h` (ขนาด hit box เป็นสัดส่วนของภาพ ค่าเริ่มต้น 0.22 × 0.34) **ไม่ส่ง `event: hit`** เพื่อไม่ให้ engine นับซ้ำ |
-| `rlgl/game/result` | game | 1 | เพิ่ม `mode`, `hits`, `dodges`; `reason` = `touch` (ชนะ), `hits` หรือ `timeout` (แพ้) |
+| `rlgl/game/result` | game | 1 | เพิ่ม `mode`, `hits`, `dodges`, `shots`, `misses`; `reason` = `touch` (ชนะ), `hits` หรือ `timeout` (แพ้) |
 
 - state ของ sniper: `IDLE` → `CALIBRATE` → `SNIPER` → `WIN` / `GAME_OVER`
 - `dodges` = จำนวนครั้งที่ข้อมือขยับเร็ว (นับจาก IMU บน game engine)

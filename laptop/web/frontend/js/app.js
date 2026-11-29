@@ -16,6 +16,7 @@ const GO_FLASH_MS = 900;   // โชว์ "GO!" ค้างหลังไฟ�
 const BUSY = ["CALIBRATE", "CALIBRATE_FAILED", "READY", "COUNTDOWN", ...PLAYING];
 const AIM_STALE_MS = 1500;
 const HIT_FLASH_MS = 1800;
+const MISS_FLASH_MS = 1000;
 // ชิปสถานะการเชื่อมต่อ (rlgl/status/<id>) เฉพาะอุปกรณ์ที่ใช้จริง: ESP สถานี (station-01) ไม่มีแล้ว
 // joystick + servo ย้ายไปอยู่ ESP เส้นชัย (finish-01)
 const DEVICES = [["wrist-01", "ESP WRIST"], ["finish-01", "ESP FINISH"], ["gateway-01", "PI CAMERA"], ["broker", "BROKER"]];
@@ -44,6 +45,7 @@ const app = {
   bpmAt: null,
   aimAt: null,
   lastHitAt: 0,
+  lastMissAt: 0,
   round: null,          // ข้อมูลรอบปัจจุบันจาก /api/rounds/<id>
   broker: null,
   screen: null,
@@ -142,6 +144,7 @@ function onMessage(topic, payload, now) {
     loadSession();
   }
   if (topic === T.state && num(payload.hits) && num(before?.hits) && payload.hits > before.hits) app.lastHitAt = now;
+  if (topic === T.state && num(payload.misses) && num(before?.misses) && payload.misses > before.misses) app.lastMissAt = now;
   if (topic === T.state && payload.state === "CALIBRATE" && before?.state !== "CALIBRATE") loadRound(payload.round_id);
   if (topic === T.state) {
     if (before?.round_id !== payload.round_id) app.limit = null;
@@ -283,7 +286,9 @@ function attachStream(holder, on) {
     img.remove();
     setTimeout(() => { if (holder.closest("section") && !holder.closest("section").hidden) attachStream(holder, true); }, 4000);
   };
-  img.src = url;
+  // ใส่เลขกันแคชทุกครั้ง: ถ้าใช้ URL เดิม browser จะเอาเฟรมสุดท้ายของ <img> ตัวก่อน (เช่นหน้า calibrate) มาแสดงค้าง
+  // แทนที่จะเปิด stream ใหม่ ภาพในหน้า sniper / play เลยนิ่งเหมือนกล้องค้าง
+  img.src = `${url}${url.includes("?") ? "&" : "?"}v=${Date.now()}`;
   holder.prepend(img);
 }
 
@@ -329,7 +334,7 @@ const HOW = {
   sniper: [
     ["heart", "Clip the heart sensor on your finger and wear the wristband"],
     ["camera", "The operator aims the camera with the joystick"],
-    ["runner", "Keep your body out of the hit box: 1 s inside = HIT (3 lives)"],
+    ["runner", "Keep out of the hit box: 1 s inside = LOCKED, then the sniper can FIRE (3 lives)"],
     ["flag", `Reach and touch the button within ${ROUND_LIMIT_S} s to win`],
   ],
 };
@@ -612,11 +617,16 @@ function renderSniper() {
   const now = Date.now();
   const aim = app.latest[T.aim]?.round_id === state.round_id && now - (app.aimAt ?? 0) < AIM_STALE_MS ? app.latest[T.aim] : null;
   const justHit = now - app.lastHitAt < HIT_FLASH_MS;
+  const justMiss = now - app.lastMissAt < MISS_FLASH_MS;
+  const fireMode = num(state.shots);  // engine แบบกดยิง ส่ง shots / misses มาด้วย
   const lock = aim && num(aim.lock_s) ? aim.lock_s : 0;
   const limit = aim && num(aim.lock_limit_s) ? aim.lock_limit_s : 1;
 
   let tag, alert, title, text;
-  if (justHit) { tag = ["hit", "HIT! −1 LIFE"]; alert = "red"; title = "HIT!"; text = "You stayed in the crosshair too long"; }
+  const armed = fireMode && aim && (aim.locked || lock >= limit) && aim.in_box;
+  if (justHit) { tag = ["hit", "HIT! −1 LIFE"]; alert = "red"; title = "HIT!"; text = fireMode ? "The sniper fired while you were locked on" : "You stayed in the crosshair too long"; }
+  else if (armed) { tag = ["hit", "LOCKED · FIRE!"]; alert = "red"; title = "LOCKED ON!"; text = "The sniper can fire now · MOVE!"; }
+  else if (justMiss) { tag = ["safe", "MISSED!"]; alert = "grey"; title = "MISSED!"; text = "The sniper fired too early · keep moving"; }
   else if (!aim) { tag = ["safe", "NO AIM DATA"]; alert = "grey"; title = "WAITING…"; text = "No aim data from the Pi yet"; }
   else if (aim.in_box) { tag = ["", `! LOCKING ON · ${lock.toFixed(1)} s`]; alert = "yellow"; title = "LOCKING ON!"; text = "MOVE! Get out of the crosshair"; }
   else { tag = ["safe", "SAFE"]; alert = "green"; title = "SAFE"; text = "Keep moving to the button"; }
@@ -629,7 +639,7 @@ function renderSniper() {
   fitHitbox($("#v-sniper [data-stream]"), aim);
   $("#sn-offset").textContent = aim && num(aim.offset_px) ? `${(aim.part || "torso").toUpperCase()} ${Math.round(aim.offset_px)} px FROM CENTER` : "";
   segbar($("#sn-lockbar"), 20, Math.round(Math.min(1, lock / limit) * 20), (i) => (i >= 12 ? "hot" : ""));
-  $("#sn-lock").textContent = `${lock.toFixed(1)} / ${limit.toFixed(1)} s`;
+  $("#sn-lock").textContent = armed ? "LOCKED · FIRE!" : `${lock.toFixed(1)} / ${limit.toFixed(1)} s`;
 
   const cam = app.latest[T.camera];
   const signed = (v) => (num(v) ? `${v - 90 >= 0 ? "+" : ""}${Math.round(v - 90)}°` : "--°");
@@ -688,7 +698,7 @@ function renderResult() {
   if (mode === "sniper") {
     cards = [
       [won ? "FINISH TIME" : "TIME", clock(data.duration_s), won ? beatenText(standing) : causeText({ ...data, mode })],
-      ["HITS TAKEN", num(data.hits) ? `${data.hits}/3` : "--", "1 s inside the hit box = 1 hit"],
+      ["HITS TAKEN", num(data.hits) ? `${data.hits}/3` : "--", num(data.shots) ? `${data.shots} shot${data.shots === 1 ? "" : "s"} fired · ${data.misses ?? 0} missed` : "1 s inside the hit box = 1 hit"],
       ["DODGES", num(data.dodges) ? String(data.dodges) : "--", "quick moves from the wrist IMU"],
       heartCard,
     ];
