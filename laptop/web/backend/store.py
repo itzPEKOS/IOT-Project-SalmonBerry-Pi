@@ -1,8 +1,12 @@
 """ชื่อผู้เล่นและผลแต่ละรอบใน SQLite (ค่าจาก sensor ตามเวลายังอยู่ใน InfluxDB)
 
+โหมด sniper เล่นสองคน: player_id = runner (คนวิ่ง), sniper_id = sniper (คนเล็งและยิง)
+ทุกนัดที่ยิงเก็บใน shot_log (JSON) ใช้วาด replay ว่าโดนยิงตอนไหน
+
 อันดับ เวลาดีที่สุด และ new record ไม่เก็บแยก คำนวณตอนเรียกดู
 ใช้จาก thread เดียว (event loop ของ backend)
 """
+import json
 import math
 import pathlib
 import re
@@ -19,9 +23,13 @@ TEXT_MAX = 32
 
 # field ที่รับจากข้อความ MQTT และชนิดที่ยอมรับ ค่าที่ผิดชนิดถูกเก็บเป็นว่าง
 RESULT_FIELDS = {"reason": str, "duration_s": float, "caught_part": str, "caught_red_s": float,
-                 "caught_score_ratio": float, "bpm_rest": float, "hits": float, "dodges": float}
+                 "caught_score_ratio": float, "bpm_rest": float, "hits": float, "dodges": float,
+                 "shots": float, "misses": float, "lives_left": float, "limit_s": float}
 # คอลัมน์ที่เพิ่มทีหลัง: ฐานข้อมูลเก่าจะถูกเพิ่มให้ตอนเปิด
-ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INTEGER", "dodges": "INTEGER"}
+ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INTEGER", "dodges": "INTEGER",
+                 "sniper_id": "INTEGER REFERENCES players(id)", "shots": "INTEGER", "misses": "INTEGER",
+                 "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT"}
+SHOT_LOG_MAX = 200  # นัดต่อรอบที่เก็บได้ (60 วิ ยิงได้ไม่เกิน 120 นัดเพราะ reload 0.5 วิ)
 SUMMARY_FIELDS = {"bpm_avg": float, "bpm_max": float, "red_light_count": float, "red_motion_max": float,
                   "red_acc_peak_max": float, "closest_call": float, "distance_cm": float,
                   "finish_state": str}
@@ -59,12 +67,14 @@ CREATE TABLE IF NOT EXISTS rounds (
 """
 
 SELECT_ROUND = """
-SELECT r.id AS number, r.round_id, r.mode, p.name AS player, r.started_at, r.ended_at, r.duration_s,
-       r.result, r.reason, r.finish_state, r.caught_part, r.caught_red_s, r.caught_score_ratio,
+SELECT r.id AS number, r.round_id, r.mode, p.name AS player, s.name AS sniper, r.started_at, r.ended_at,
+       r.duration_s, r.result, r.reason, r.finish_state, r.caught_part, r.caught_red_s, r.caught_score_ratio,
        r.distance_cm, r.bpm_rest, r.bpm_avg, r.bpm_max, r.red_light_count, r.red_motion_max,
-       r.red_acc_peak_max, r.closest_call, r.hits, r.dodges, r.clip_file
-FROM rounds r LEFT JOIN players p ON p.id = r.player_id
+       r.red_acc_peak_max, r.closest_call, r.hits, r.dodges, r.shots, r.misses, r.lives_left, r.limit_s,
+       r.shot_log, r.clip_file
+FROM rounds r LEFT JOIN players p ON p.id = r.player_id LEFT JOIN players s ON s.id = r.sniper_id
 """
+SNIPER_DONE = f"r.mode = 'sniper' AND r.{FINISHED}"
 
 
 def clean_mode(raw):
@@ -86,6 +96,34 @@ def clean_name(raw):
 
 def valid_round_id(value):
     return isinstance(value, str) and bool(ROUND_ID.fullmatch(value))
+
+
+def clean_shot_log(value):
+    """รายการนัดจาก game engine → ข้อความ JSON ที่เก็บได้ หรือ None ถ้ารูปแบบผิด
+    แต่ละนัด: t = วินาทีจากเริ่มเล่น, hit = 0/1, lock_s = เวลาที่ล็อกอยู่ตอนยิง (ไม่มีได้)"""
+    if not isinstance(value, list) or len(value) > SHOT_LOG_MAX:
+        return None
+    shots = []
+    for i, shot in enumerate(value, start=1):
+        if not isinstance(shot, dict):
+            return None
+        t, hit, lock = shot.get("t"), shot.get("hit"), shot.get("lock_s")
+        if _typed(t, float) is None or t < 0 or not isinstance(hit, (bool, int)) or hit not in (0, 1):
+            return None
+        lock = _typed(lock, float)
+        shots.append({"n": i, "t": round(float(t), 2), "hit": int(hit),
+                      "lock_s": round(float(lock), 2) if lock is not None and lock >= 0 else None})
+    return json.dumps(sorted(shots, key=lambda s: s["t"]), separators=(",", ":"))
+
+
+def _with_shots(row):
+    """แปลง shot_log จากข้อความ JSON เป็น list"""
+    if row is not None and "shot_log" in row:
+        try:
+            row["shot_log"] = json.loads(row["shot_log"]) if row["shot_log"] else []
+        except ValueError:
+            row["shot_log"] = []
+    return row
 
 
 def _typed(value, kind):
@@ -146,6 +184,10 @@ class Store:
     def recent_players(self, limit=4):
         return self._all("SELECT name FROM players ORDER BY selected_order DESC LIMIT ?", limit)
 
+    def player_id(self, name):
+        row = self._one("SELECT id FROM players WHERE name = ?", clean_name(name))
+        return row["id"] if row else None
+
     def player_stats(self, name, mode=DEFAULT_MODE):
         """ตัวเลขของผู้เล่นในโหมดนั้น"""
         player = self._one("SELECT id, name FROM players WHERE name = ?", clean_name(name))
@@ -161,27 +203,30 @@ class Store:
 
     # ---------- รอบการเล่น ----------
 
-    def start_round(self, round_id, player_id, mode=DEFAULT_MODE):
-        """บันทึกรอบใหม่ ถ้ามีรอบนี้แล้วไม่เปลี่ยนอะไร คืน True เมื่อสร้างใหม่"""
+    def start_round(self, round_id, player_id, mode=DEFAULT_MODE, sniper_id=None):
+        """บันทึกรอบใหม่ ถ้ามีรอบนี้แล้วไม่เปลี่ยนอะไร คืน True เมื่อสร้างใหม่
+        sniper_id ใช้กับโหมด sniper เท่านั้น"""
         if not valid_round_id(round_id):
             return False
+        mode = clean_mode(mode) or DEFAULT_MODE
         with self.db:
             # ไม่ใช้ INSERT OR IGNORE: id (เลขรอบ) จะไม่กระโดดเมื่อมีข้อความซ้ำ
             cursor = self.db.execute(
-                "INSERT INTO rounds (round_id, player_id, started_at, mode) "
-                "SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM rounds WHERE round_id = ?)",
-                (round_id, player_id, self._now_ms(), clean_mode(mode) or DEFAULT_MODE, round_id))
+                "INSERT INTO rounds (round_id, player_id, sniper_id, started_at, mode) "
+                "SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM rounds WHERE round_id = ?)",
+                (round_id, player_id, sniper_id if mode == "sniper" else None, self._now_ms(), mode, round_id))
         return cursor.rowcount == 1
 
     def next_number(self):
         """เลขรอบที่รอบถัดไปจะได้ (ไม่มีการลบรอบ)"""
         return self._one("SELECT COALESCE(MAX(id), 0) + 1 AS number FROM rounds")["number"]
 
-    def assign_player(self, round_id, player_id):
-        """เปลี่ยนผู้เล่นของรอบที่ยังไม่มีผล"""
+    def assign_player(self, round_id, player_id, sniper_id=None):
+        """เปลี่ยนผู้เล่นของรอบที่ยังไม่มีผล (sniper เปลี่ยนเฉพาะรอบโหมด sniper)"""
         with self.db:
-            self.db.execute("UPDATE rounds SET player_id = ? WHERE round_id = ? AND result IS NULL",
-                            (player_id, round_id))
+            self.db.execute("UPDATE rounds SET player_id = ?, "
+                            "sniper_id = CASE WHEN mode = 'sniper' THEN ? ELSE NULL END "
+                            "WHERE round_id = ? AND result IS NULL", (player_id, sniper_id, round_id))
 
     def finish_round(self, payload):
         """บันทึกผลจาก rlgl/game/result ผลแรกของรอบเท่านั้นที่ถูกเก็บ"""
@@ -191,7 +236,7 @@ class Store:
         # เผื่อ backend ไม่ได้เห็นตอนเริ่มรอบ
         self.start_round(round_id, None, clean_mode(payload.get("mode")) or DEFAULT_MODE)
         values = {field: _typed(payload.get(field), kind) for field, kind in RESULT_FIELDS.items()}
-        values.update(result=result, ended_at=self._now_ms())
+        values.update(result=result, ended_at=self._now_ms(), shot_log=clean_shot_log(payload.get("shot_log")))
         self._update(round_id, values, only_if="result IS NULL")
 
     def save_summary(self, payload):
@@ -216,7 +261,7 @@ class Store:
             "SELECT round_id FROM rounds WHERE clip_file IS NOT NULL ORDER BY COALESCE(ended_at, started_at) DESC, id DESC")]
 
     def round(self, round_id):
-        return self._one(SELECT_ROUND + " WHERE r.round_id = ?", round_id)
+        return _with_shots(self._one(SELECT_ROUND + " WHERE r.round_id = ?", round_id))
 
     # ---------- ประวัติ ----------
 
@@ -230,9 +275,10 @@ class Store:
             "COALESCE(SUM(result = 'GAME_OVER'), 0) AS losses, MAX(ended_at) AS last_ended_at "
             f"FROM rounds WHERE {FINISHED} AND {same_mode}", mode, mode)
         total = {"all": counts["wins"] + counts["losses"], "win": counts["wins"], "loss": counts["losses"]}[result]
-        rounds = self._all(SELECT_ROUND + f" WHERE {where} AND (? IS NULL OR r.mode = ?) "
-                                          "ORDER BY r.ended_at DESC, r.id DESC LIMIT ? OFFSET ?",
-                           mode, mode, page_size, (page - 1) * page_size)
+        rounds = [_with_shots(row) for row in self._all(
+            SELECT_ROUND + f" WHERE {where} AND (? IS NULL OR r.mode = ?) "
+                           "ORDER BY r.ended_at DESC, r.id DESC LIMIT ? OFFSET ?",
+            mode, mode, page_size, (page - 1) * page_size)]
         return {"rounds": rounds, "page": page, "page_size": page_size, "total": total,
                 "counts": {"all": counts["wins"] + counts["losses"], "wins": counts["wins"],
                            "losses": counts["losses"]},
@@ -286,3 +332,79 @@ class Store:
         rank = next(e["rank"] for e in self._ranking(wins[:position + 1]) if e["player"] == this["player"])
         return {"rank": rank, "personal_best": not own or this["duration_s"] < min(own),
                 "new_record": new_record, "beaten": beaten}
+
+    # ---------- โหมด sniper (สองคน) ----------
+    # sniper ชนะ = runner แพ้ (ยิงครบหรือหมดเวลา), runner ชนะ = แตะเส้นชัยทัน
+
+    def _snipers(self):
+        rows = self._all(
+            "SELECT p.name AS player, COUNT(*) AS rounds, COALESCE(SUM(r.result = 'GAME_OVER'), 0) AS wins, "
+            "COALESCE(SUM(r.shots), 0) AS shots, COALESCE(SUM(r.hits), 0) AS hits, "
+            "MIN(CASE WHEN r.reason = 'hits' THEN r.duration_s END) AS best_ko_s, MAX(r.ended_at) AS last_at "
+            f"FROM rounds r JOIN players p ON p.id = r.sniper_id WHERE {SNIPER_DONE} GROUP BY p.id")
+        for row in rows:
+            row["accuracy"] = round(row["hits"] / row["shots"], 3) if row["shots"] else None
+        # แม่นกว่าอยู่บน แล้วยิงครบ 3 นัดเร็วกว่า แล้วเล่นมากกว่า
+        rows.sort(key=lambda r: (r["accuracy"] is None, -(r["accuracy"] or 0), r["best_ko_s"] is None,
+                                 r["best_ko_s"] or 0, -r["rounds"], r["player"]))
+        for rank, row in enumerate(rows, start=1):
+            row["rank"] = rank
+        return rows
+
+    def sniper_ranking(self, limit=5):
+        """TOP SNIPERS: ความแม่น (โดน / ยิง) แล้วเวลายิงครบที่เร็วที่สุด"""
+        return [{k: row[k] for k in ("rank", "player", "accuracy", "best_ko_s", "shots", "hits", "rounds", "wins")}
+                for row in self._snipers()[:limit]]
+
+    def runner_ranking(self, limit=5):
+        """TOP RUNNERS: เวลาแตะเส้นชัยที่เร็วที่สุดในโหมด sniper พร้อมชีวิตที่เหลือในรอบนั้น"""
+        entries = self._ranking(mode="sniper")[:limit]
+        for entry in entries:
+            row = self._one("SELECT lives_left FROM rounds WHERE round_id = ?", entry["round_id"])
+            entry["lives_left"] = row["lives_left"] if row else None
+        return entries
+
+    def duels(self, limit=5):
+        """รอบ sniper ล่าสุด: ใครเป็น runner ใครเป็น sniper ใครชนะ"""
+        rows = self._all(
+            "SELECT r.id AS number, r.round_id, p.name AS runner, s.name AS sniper, r.result, r.reason, "
+            "r.duration_s, r.hits, r.shots, r.misses, r.lives_left, r.ended_at "
+            "FROM rounds r LEFT JOIN players p ON p.id = r.player_id LEFT JOIN players s ON s.id = r.sniper_id "
+            f"WHERE {SNIPER_DONE} ORDER BY r.ended_at DESC, r.id DESC LIMIT ?", limit)
+        for row in rows:
+            row["winner"] = "runner" if row["result"] == "WIN" else "sniper"
+        return rows
+
+    def sniper_summary(self):
+        totals = self._one(
+            "SELECT COUNT(*) AS duels, COALESCE(SUM(r.result = 'GAME_OVER'), 0) AS sniper_wins, "
+            "COALESCE(SUM(r.shots), 0) AS shots, COALESCE(SUM(r.hits), 0) AS hits "
+            f"FROM rounds r WHERE {SNIPER_DONE}")
+        players = self._one(
+            "SELECT COUNT(*) AS n FROM (SELECT player_id AS id FROM rounds r WHERE " + SNIPER_DONE +
+            " AND player_id IS NOT NULL UNION SELECT sniper_id FROM rounds r WHERE " + SNIPER_DONE +
+            " AND sniper_id IS NOT NULL)")["n"]
+        best = self._one(
+            "SELECT r.id AS number, p.name AS player, r.duration_s FROM rounds r "
+            "LEFT JOIN players p ON p.id = r.player_id "
+            f"WHERE {SNIPER_DONE} AND r.result = 'WIN' AND r.duration_s IS NOT NULL "
+            "ORDER BY r.duration_s, r.ended_at LIMIT 1")
+        duels = totals["duels"]
+        return {"duels": duels, "players": players, "sniper_wins": totals["sniper_wins"],
+                "sniper_win_rate": round(totals["sniper_wins"] / duels, 3) if duels else None,
+                "accuracy": round(totals["hits"] / totals["shots"], 3) if totals["shots"] else None,
+                "shots": totals["shots"], "hits": totals["hits"], "best_escape": best}
+
+    def sniper_board(self, limit=5):
+        return {"summary": self.sniper_summary(), "runners": self.runner_ranking(limit),
+                "snipers": self.sniper_ranking(limit), "duels": self.duels(limit)}
+
+    def sniper_stats(self, name):
+        """ตัวเลขของผู้เล่นตอนเป็น sniper (สำหรับการ์ดหน้าใส่ชื่อ)"""
+        player = self._one("SELECT id, name FROM players WHERE name = ?", clean_name(name))
+        if player is None:
+            return None
+        row = next((r for r in self._snipers() if r["player"] == player["name"]), None)
+        return {"name": player["name"], "rounds_played": row["rounds"] if row else 0,
+                "wins": row["wins"] if row else 0, "accuracy": row["accuracy"] if row else None,
+                "best_ko_s": row["best_ko_s"] if row else None, "rank": row["rank"] if row else None}

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 
 import {
   clock, countdown, screenFor, causeText, partName, progress, bpmFresh, Recorder, whatHappened, roundLabel,
-  countdownPhase, roundLimit, controlsFor,
+  countdownPhase, roundLimit, controlsFor, duelOutcome, shotStats, shotMarks, clipOffset, nearShot, percent,
+  SNIPER_LIMIT_S,
 } from "../../frontend/js/logic.js";
 
 test("clock shows minutes, seconds and tenths", () => {
@@ -39,7 +40,7 @@ test("operator buttons follow the game state", () => {
   assert.deepEqual(ops("GREEN_LIGHT"), ["start", "abort"]);
   assert.deepEqual(ops("TRANSITION"), ["start-", "abort"]);
   assert.deepEqual(ops("RED_LIGHT"), ["start", "abort"]);
-  assert.deepEqual(ops("SNIPER", { mode: "sniper" }), ["abort"]);
+  assert.deepEqual(ops("SNIPER", { mode: "sniper" }), ["fire", "abort"]);
   assert.deepEqual(ops("WIN"), []);
 });
 
@@ -56,7 +57,7 @@ test("a finish button appears only when the touch sensor is not working", () => 
   const cmds = (touchOk) => controlsFor({ state: "GREEN_LIGHT", mode: "rlgl", touchOk }).map((b) => b.cmd);
   assert.deepEqual(cmds(true), ["start", "abort"]);
   assert.deepEqual(cmds(false), ["start", "touch", "abort"]);
-  assert.deepEqual(controlsFor({ state: "SNIPER", mode: "sniper", touchOk: false }).map((b) => b.cmd), ["touch", "abort"]);
+  assert.deepEqual(controlsFor({ state: "SNIPER", mode: "sniper", touchOk: false }).map((b) => b.cmd), ["fire", "touch", "abort"]);
 });
 
 test("calibrate, a failed check and ready all show the calibrate screen", () => {
@@ -161,13 +162,15 @@ test("cause text explains every result", () => {
 
 test("cause text for sniper rounds", () => {
   assert.equal(causeText({ mode: "sniper", result: "WIN", reason: "touch", hits: 1 }),
-    "Pressed the button · 1 hit taken");
+    "Runner touched the finish · 1 hit taken");
   assert.equal(causeText({ mode: "sniper", result: "WIN", reason: "touch", hits: 0 }),
-    "Pressed the button · no hits");
+    "Runner touched the finish · no hits");
   assert.equal(causeText({ mode: "sniper", result: "GAME_OVER", reason: "hits", hits: 3 }),
-    "Hit 3 times by the sniper");
+    "Sniper hit the runner 3 times");
+  assert.equal(causeText({ mode: "sniper", result: "GAME_OVER", reason: "hits", hits: 3, sniper: "SALMON" }),
+    "Sniper SALMON hit the runner 3 times");
   assert.equal(causeText({ mode: "sniper", result: "GAME_OVER", reason: "timeout" }),
-    "Time out before pressing the button");
+    "Time out · the runner did not reach the finish");
 });
 
 test("progress turns the ultrasonic distance into metres walked", () => {
@@ -327,6 +330,76 @@ test("sniper rounds list each hit", () => {
   assert.deepEqual(rows.map((r) => [r.t, r.kind, r.title]), [
     [0, "start", "Start"],
     [4.2, "bad", "Hit 1 - 2 lives left"],
-    [9, "ok", "Pressed the button"],
+    [9, "ok", "Runner reached the finish"],
   ]);
+});
+
+// ---------- sniper สองคน ----------
+
+const SHOTS = [{ n: 1, t: 3, hit: 0, lock_s: 0.4 }, { n: 2, t: 6.2, hit: 1, lock_s: 1.1 },
+  { n: 3, t: 15.4, hit: 1, lock_s: 1 }, { n: 4, t: 21.4, hit: 1, lock_s: 1.3 }];
+
+test("the sniper round lasts 60 s by default", () => {
+  assert.equal(SNIPER_LIMIT_S, 60);
+});
+
+test("a K.O. names the sniper as the winner", () => {
+  const out = duelOutcome({ player: "BERRY", sniper: "SALMON", result: "GAME_OVER", reason: "hits", duration_s: 21.4, shot_log: SHOTS });
+  assert.equal(out.winner, "sniper");
+  assert.equal(out.reason, "SALMON hit BERRY 3 / 3 times · K.O. at 00:21.4");
+  assert.equal(out.runnerStatus, "ELIMINATED · 0 / 3 lives");
+  assert.equal(out.sniperStatus, "3 hits in 00:21.4");
+});
+
+test("an escape names the runner as the winner", () => {
+  const out = duelOutcome({ player: "BERRY", sniper: "SALMON", result: "WIN", reason: "touch", duration_s: 24.6, lives_left: 2, hits: 1 });
+  assert.equal(out.winner, "runner");
+  assert.equal(out.reason, "BERRY touched the finish at 00:24.6 with 2 lives left");
+  assert.equal(out.sniperStatus, "Only 1 / 3 hits");
+});
+
+test("a time out is a sniper win and guests get role names", () => {
+  const out = duelOutcome({ result: "GAME_OVER", reason: "timeout", duration_s: 60, limit_s: 60, lives_left: 1 });
+  assert.deepEqual([out.winner, out.runner, out.sniper], ["sniper", "RUNNER", "SNIPER"]);
+  assert.equal(out.reason, "Time's up · RUNNER did not reach the finish in 60 s");
+  assert.equal(out.runnerStatus, "OUT OF TIME · 1 life left");
+});
+
+test("shot stats come from the shot log, or the totals when there is no log", () => {
+  assert.deepEqual(shotStats({ shot_log: SHOTS }), { shots: 4, hits: 3, misses: 1, accuracy: 0.75 });
+  assert.deepEqual(shotStats({ shots: 5, hits: 2 }), { shots: 5, hits: 2, misses: 3, accuracy: 0.4 });
+  assert.deepEqual(shotStats({}), { shots: null, hits: null, misses: null, accuracy: null });
+  assert.equal(percent(0.666), "67%");
+  assert.equal(percent(null), "--");
+});
+
+test("shot marks fit the round and hide labels that would overlap", () => {
+  const marks = shotMarks({ duration_s: 21.4, limit_s: 60, shot_log: [...SHOTS, { n: 5, t: 21.0, hit: 0 }] });
+  assert.equal(marks.span, 30);  // จบที่ 21.4 วิ: แถบยาวถึง 30 วิ ไม่ใช่ 60
+  assert.deepEqual(marks.end, { t: 21.4, pct: 71.3 });
+  assert.deepEqual(marks.shots.map((s) => [s.n, s.pct, s.hit, s.label]),
+    [[1, 10, false, true], [2, 20.7, true, true], [3, 51.3, true, true], [4, 71.3, true, true], [5, 70, false, false]]);
+  assert.deepEqual(marks.ticks.map((t) => t.t), [0, 5, 10, 15, 20, 25, 30]);
+  const timeout = shotMarks({ duration_s: 60, limit_s: 60, shot_log: [] });
+  assert.equal(timeout.span, 60);
+  assert.deepEqual(timeout.ticks.map((t) => t.t), [0, 10, 20, 30, 40, 50, 60]);
+});
+
+test("labels close together keep only the first", () => {
+  const marks = shotMarks({ duration_s: 30, limit_s: 60, shot_log: [{ t: 10, hit: 1 }, { t: 11, hit: 0 }, { t: 20, hit: 1 }] });
+  assert.deepEqual(marks.shots.map((s) => s.label), [true, false, true]);
+});
+
+test("clip time = round time + the part recorded before play started", () => {
+  assert.equal(clipOffset(30.4, 21.4), 7);      // 30.4 - 2 - 21.4
+  assert.equal(clipOffset(10, 21.4), 0);        // คลิปสั้นกว่ารอบ: ไม่ติดลบ
+  assert.equal(clipOffset(NaN, 21.4), 0);
+});
+
+test("previous and next shot from the playhead", () => {
+  const shots = shotMarks({ duration_s: 21.4, shot_log: SHOTS }).shots;
+  assert.equal(nearShot(shots, 6.2, 1).t, 15.4);
+  assert.equal(nearShot(shots, 6.2, -1).t, 3);
+  assert.equal(nearShot(shots, 0, -1), null);
+  assert.equal(nearShot(shots, 21.4, 1), null);
 });

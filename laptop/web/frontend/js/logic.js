@@ -7,7 +7,10 @@ const HEART = "rlgl/wrist/heartrate";
 const DISTANCE = "rlgl/gateway/distance";
 const VISION = "rlgl/gateway/vision";
 const IMU = "rlgl/wrist/imu";
-export const ROUND_LIMIT_S = 30; // ค่าเริ่มต้นของ game engine
+export const ROUND_LIMIT_S = 30; // ค่าเริ่มต้นของ game engine (เกม red light)
+export const SNIPER_LIMIT_S = 60; // ค่าเริ่มต้นของ game engine โหมด sniper (--sniper-limit)
+export const SNIPER_LIVES = 3;
+export const CLIP_POST_S = 2; // pi_client.py อัดต่อหลังจบรอบกี่วินาที (--post)
 export const BPM_STALE_MS = 10_000;
 export const CLOSE_CALL = 0.7; // คะแนนเทียบเกณฑ์ที่ถือว่าเฉียด
 
@@ -82,7 +85,7 @@ export function controlsFor({ state, mode, touchOk }) {
     case "RED_LIGHT":
       return [{ cmd: "start", label: "GREEN LIGHT", kind: "green", key: "space" }, ...finish, abort];
     case "SNIPER":
-      return [...finish, abort];
+      return [{ cmd: "fire", label: "FIRE ✕", kind: "red", key: "space" }, ...finish, abort];
     default:
       return [];
   }
@@ -100,12 +103,13 @@ export function causeText(round) {
       : "Round cancelled · a device went offline";
   }
   if (round.mode === "sniper") {
+    const sniper = round.sniper ? ` ${round.sniper}` : "";
     if (result === "WIN") {
       const hits = round.hits ?? 0;
-      return `Pressed the button · ${hits === 0 ? "no hits" : hits === 1 ? "1 hit taken" : `${hits} hits taken`}`;
+      return `Runner touched the finish · ${hits === 0 ? "no hits" : hits === 1 ? "1 hit taken" : `${hits} hits taken`}`;
     }
-    if (reason === "hits") return `Hit ${round.hits ?? 3} times by the sniper`;
-    if (reason === "timeout") return "Time out before pressing the button";
+    if (reason === "hits") return `Sniper${sniper} hit the runner ${round.hits ?? SNIPER_LIVES} times`;
+    if (reason === "timeout") return "Time out · the runner did not reach the finish";
   }
   if (result === "WIN") return `Touched finish during ${(round.finish_state || "GREEN_LIGHT").replace("_LIGHT", "")}`;
   switch (reason) {
@@ -264,7 +268,7 @@ export function whatHappened(timeline, trackCm) {
   if (result && timeline.end !== null) {
     const sniper = timeline.mode === "sniper";
     if (result.result === "WIN") {
-      rows.push({ t: timeline.end, kind: "ok", title: sniper ? "Pressed the button" : "Touched the finish",
+      rows.push({ t: timeline.end, kind: "ok", title: sniper ? "Runner reached the finish" : "Touched the finish",
         detail: causeText({ ...result, mode: timeline.mode }) });
     } else if (result.result === "GAME_OVER") {
       const title = caughtOnRed ? "Caught" : result.reason === "timeout" ? "Time out" : "Game over";
@@ -273,4 +277,95 @@ export function whatHappened(timeline, trackCm) {
     }
   }
   return rows.sort((a, b) => a.t - b.t);
+}
+
+// ---------------------------------------------------------------- sniper (สองคน)
+
+const lifeWord = (n) => `${n} ${n === 1 ? "life" : "lives"}`;
+
+/** ตัวเลขการยิงของรอบ: จาก shot_log ถ้ามี ไม่มีก็ใช้ยอดรวมที่ game engine ส่งมา */
+export function shotStats(round) {
+  const log = Array.isArray(round.shot_log) ? round.shot_log : [];
+  const shots = log.length ? log.length : isNumber(round.shots) ? round.shots : null;
+  const hits = log.length ? log.filter((s) => s.hit).length : isNumber(round.hits) ? round.hits : null;
+  const misses = shots !== null && hits !== null ? shots - hits : isNumber(round.misses) ? round.misses : null;
+  const accuracy = shots ? hits / shots : null;
+  return { shots, hits, misses, accuracy };
+}
+
+export function percent(ratio) {
+  return isNumber(ratio) ? `${Math.round(ratio * 100)}%` : "--";
+}
+
+/** ผลการดวล: ใครชนะ ข้อความเหตุผล และบรรทัดสถานะของแต่ละคน (ชื่อว่าง = ไม่ได้ใส่ชื่อ) */
+export function duelOutcome(round) {
+  const runner = round.player || "RUNNER";
+  const sniper = round.sniper || "SNIPER";
+  const winner = round.result === "WIN" ? "runner" : "sniper";
+  const limit = isNumber(round.limit_s) ? round.limit_s : SNIPER_LIMIT_S;
+  const lives = isNumber(round.lives_left) ? round.lives_left : null;
+  const { hits } = shotStats(round);
+  const time = clock(round.duration_s);
+  if (winner === "runner") {
+    return {
+      winner, runner, sniper,
+      reason: `${runner} touched the finish at ${time}${lives !== null ? ` with ${lifeWord(lives)} left` : ""}`,
+      runnerStatus: `ESCAPED at ${time}`,
+      sniperStatus: `Only ${hits ?? 0} / ${SNIPER_LIVES} hits`,
+    };
+  }
+  if (round.reason === "timeout") {
+    return {
+      winner, runner, sniper,
+      reason: `Time's up · ${runner} did not reach the finish in ${Math.round(limit)} s`,
+      runnerStatus: `OUT OF TIME${lives !== null ? ` · ${lifeWord(lives)} left` : ""}`,
+      sniperStatus: `Held the runner off for ${Math.round(limit)} s`,
+    };
+  }
+  return {
+    winner, runner, sniper,
+    reason: `${sniper} hit ${runner} ${hits ?? SNIPER_LIVES} / ${SNIPER_LIVES} times · K.O. at ${time}`,
+    runnerStatus: `ELIMINATED · 0 / ${SNIPER_LIVES} lives`,
+    sniperStatus: `${hits ?? SNIPER_LIVES} hits in ${time}`,
+  };
+}
+
+const LABEL_GAP_PCT = 7; // ป้าย "#n เวลา" ที่อยู่ใกล้กันกว่านี้จะซ้อนกัน: ซ่อนป้ายของนัดหลัง (จุดยังอยู่)
+
+/** จุดบนแถบเวลาของแต่ละนัด (pct = ตำแหน่งเป็น % ของแถบ) และขอบเขตของแถบ
+ * แถบยาวถึงเวลาจบปัดขึ้นเป็นหลักสิบ (ไม่เกินเวลาเต็มของรอบ) รอบที่จบเร็วจะไม่เบียดอยู่ซ้ายสุด */
+export function shotMarks(round) {
+  const end = isNumber(round.duration_s) ? round.duration_s : null;
+  const limit = isNumber(round.limit_s) ? round.limit_s : SNIPER_LIMIT_S;
+  const log = Array.isArray(round.shot_log) ? round.shot_log : [];
+  const last = Math.max(end ?? 0, ...log.map((s) => s.t), 0);
+  const span = end === null && !log.length ? limit : Math.min(Math.max(limit, last), Math.max(10, Math.ceil((last + 2) / 10) * 10));
+  const pct = (t) => Math.round((Math.min(span, Math.max(0, t)) / span) * 1000) / 10;
+  const step = span <= 20 ? 2 : span <= 40 ? 5 : 10;
+  let labelled = -Infinity;
+  const shots = log.map((s, i) => {
+    const at = pct(s.t);
+    const label = at - labelled >= LABEL_GAP_PCT;
+    if (label) labelled = at;
+    return { n: s.n ?? i + 1, t: s.t, hit: !!s.hit, lock_s: s.lock_s ?? null, pct: at, label };
+  });
+  return {
+    span,
+    end: end === null ? null : { t: end, pct: pct(end) },
+    shots,
+    ticks: Array.from({ length: Math.floor(span / step) + 1 }, (_, i) => ({ t: i * step, pct: pct(i * step) })),
+  };
+}
+
+/** คลิปจาก Pi = ทั้งรอบ + CLIP_POST_S วินาทีหลังจบ: เวลาในคลิป = เวลาในรอบ + offset */
+export function clipOffset(videoDuration, roundDuration, post = CLIP_POST_S) {
+  if (!isNumber(videoDuration) || !isNumber(roundDuration)) return 0;
+  return Math.max(0, videoDuration - post - roundDuration);
+}
+
+/** นัดก่อนหน้า (dir -1) หรือถัดไป (dir 1) จากเวลา t (วินาทีในรอบ) */
+export function nearShot(shots, t, dir) {
+  const eps = 0.25;
+  if (dir > 0) return shots.find((s) => s.t > t + eps) ?? null;
+  return [...shots].reverse().find((s) => s.t < t - eps) ?? null;
 }

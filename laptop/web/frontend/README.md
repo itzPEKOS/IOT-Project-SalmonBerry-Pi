@@ -19,12 +19,13 @@ frontend/
 
 | แท็บ | หน้า | แสดงเมื่อ |
 |---|---|---|
-| LIVE GAME | ใส่ชื่อ + เลือกโหมด (RED LIGHT / SNIPER) | `IDLE` หรือยังไม่มีรอบ |
+| LIVE GAME | ใส่ชื่อ + เลือกโหมด (RED LIGHT / SNIPER) · โหมด sniper ใส่ชื่อ runner + sniper และกด SWAP ROLES ได้ | `IDLE` หรือยังไม่มีรอบ |
 | | Calibrate | `CALIBRATE` |
 | | ไฟเขียว / เหลือง / แดง | `GREEN_LIGHT`, `TRANSITION`, `RED_LIGHT` |
-| | Sniper scope | `SNIPER` |
+| | Sniper scope (ปุ่ม FIRE / SPACE บนจอผู้เล่น) | `SNIPER` |
+| | ผลการดวล: VS banner ใครชนะ, สถิติของทั้งสองคน, แถบเวลาการยิง (โดน/พลาด) | `WIN` / `GAME_OVER` ของโหมด sniper |
 | | ผลรอบ (ชนะ / แพ้) | `WIN`, `GAME_OVER` จนกว่าจะกด PLAY AGAIN หรือรอบใหม่เริ่ม |
-| SCOREBOARD | Overview (Top 7 แยกโหมด), Round History, รายละเอียดรอบ + วิดีโอ | กดเอง (จอผู้เล่นกดไม่ได้ระหว่างเล่น) |
+| SCOREBOARD | Overview (Top 7 แยกโหมด · SNIPER = สรุป, TOP RUNNERS, TOP SNIPERS, RECENT DUELS), Round History, รายละเอียดรอบ + วิดีโอ (รอบ sniper: เลนเวลา + รายการนัด กดเพื่อกระโดดไปช่วงที่ยิง) | กดเอง (จอผู้เล่นกดไม่ได้ระหว่างเล่น) |
 
 ## ข้อมูลที่ยังขึ้นกับคนทำ Pi
 
