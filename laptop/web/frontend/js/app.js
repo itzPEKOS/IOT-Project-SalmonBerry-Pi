@@ -60,7 +60,7 @@ const app = {
   broker: null,
   screen: null,
   recent: [],
-  board: { lbMode: "rlgl", result: "all", mode: "", page: 1, history: null, overview: null, detailId: null, detail: null },
+  board: { lbMode: "rlgl", lbLevel: "easy", result: "all", mode: "", page: 1, history: null, overview: null, detailId: null, detail: null },
 };
 
 // ---------------------------------------------------------------- HTTP
@@ -237,7 +237,7 @@ function render() {
   renderChips();
   renderSubline();
   if (app.tab === "live") renderLive();
-  sound.apply(musicFor({ tab: app.tab, screen: app.screen, state: state?.state }));
+  sound.apply(musicFor({ tab: app.tab, screen: app.screen, state: state?.state, song: state?.song }));
   renderSoundButton();
 }
 
@@ -402,7 +402,8 @@ let lastSetupKey = "";
 let setupMsg = "";  // ข้อความผิดพลาด (ชื่อใช้ไม่ได้ ฯลฯ) ว่าง = ไม่แสดง
 function renderSetup() {
   const mode = app.session.mode || "rlgl";
-  const key = JSON.stringify([mode, app.recent, app.session.player, app.session.sniper, app.latest[T.result], app.connected,
+  const level = app.session.level || "easy";
+  const key = JSON.stringify([mode, level, app.recent, app.session.player, app.session.sniper, app.latest[T.result], app.connected,
     DEVICES.map(([id]) => deviceStatus(id)), setupMsg]);
   if (key === lastSetupKey) return;
   lastSetupKey = key;
@@ -410,6 +411,12 @@ function renderSetup() {
   $("#v-setup [data-stepper]").innerHTML = stepper(1);
   $$("#v-setup [data-mode]").forEach((b) => {
     const on = b.dataset.mode === mode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", String(on));
+  });
+  $("#level-picker").hidden = mode !== "dance";
+  $$("#level-picker [data-level]").forEach((b) => {
+    const on = b.dataset.level === level;
     b.classList.toggle("active", on);
     b.setAttribute("aria-checked", String(on));
   });
@@ -509,9 +516,9 @@ async function swapRoles() {
   schedule();
 }
 
-async function chooseMode(mode) {
+async function chooseMode(mode, level) {
   try {
-    app.session = await post("/api/mode", { mode });
+    app.session = await post("/api/mode", level ? { mode, level } : { mode });
     setupMsg = "";
   } catch (error) {
     // backend รุ่นเก่า (ยังไม่ได้รีสตาร์ตหลังอัปเดตโค้ด) ไม่รู้จักโหมดใหม่ → ตอบ 422 แล้วโหมดเด้งกลับ
@@ -628,6 +635,12 @@ function renderCalibrate() {
   }
   // เลือก JUST DANCE แล้วแต่ game engine เริ่มรอบเป็นโหมดอื่น = engine ยังเป็นโค้ดเก่า (ไม่รู้จักโหมดนี้)
   const picked = app.session.mode;
+  const level = app.session.level;
+  if (picked === "dance" && state.mode === "dance" && level && state.level !== level) {
+    box.className = "cal-status bad";
+    box.innerHTML = `<b>THE GAME ENGINE STARTED ${esc(LEVEL_NAME[state.level] ?? "JUST DANCE")}</b><span>You picked ${esc(LEVEL_NAME[level] ?? level)} ·
+      press ◀ CHANGE GAME, restart the game engine (python -m engine) so it knows the levels, then try again</span>`;
+  }
   if (picked && state.mode && picked !== state.mode) {
     box.className = "cal-status bad";
     box.innerHTML = `<b>THE GAME ENGINE STARTED ${esc(MODE_NAME[state.mode] ?? state.mode)}</b><span>You picked ${esc(MODE_NAME[picked] ?? picked)} ·
@@ -636,6 +649,7 @@ function renderCalibrate() {
 }
 
 const MODE_NAME = { rlgl: "RED LIGHT GREEN LIGHT", sniper: "SNIPER", dance: "JUST DANCE" };
+const LEVEL_NAME = { easy: "EASY", medium: "MEDIUM" };
 
 /** กลับไปหน้าเลือกเกม: ถ้ามีรอบค้างอยู่ (calibrate / พร้อมเล่น) ยกเลิกรอบก่อน */
 async function backToSetup() {
@@ -930,6 +944,7 @@ function renderDance() {
   const wanted = parsePose(state.pose);
   const touched = partsOf(state.touched);
   $("#dn-name").textContent = app.round?.player ?? app.session.player?.name ?? "PLAYER";
+  $("#dn-game").textContent = state.level ? `· JUST DANCE · ${LEVEL_NAME[state.level] ?? state.level}` : "· JUST DANCE";
   $("#dn-pose").textContent = `POSE ${n || "-"} / ${total}`;
   $("#dn-pose-name").textContent = state.pose_name ?? "";
   $("#dn-score").textContent = (state.score ?? 0).toLocaleString("en-US");
@@ -995,7 +1010,7 @@ function renderDance() {
   const nextBox = $("#dn-next");
   if (nextBox.dataset.html !== nextHtml) { nextBox.innerHTML = nextHtml; nextBox.dataset.html = nextHtml; }
   // เพลงตรงกับเวลาเกม: engine ส่ง song_t (วินาทีตั้งแต่เริ่มเต้น) มากับทุก state
-  if (state.state === "DANCE" && num(state.song_t)) sound.sync("dance", state.song_t + (now - (app.stateAt ?? now)) / 1000);
+  if (state.state === "DANCE" && num(state.song_t)) sound.sync(state.song_t + (now - (app.stateAt ?? now)) / 1000);
   renderDanceTargets(state, now);
   renderHearts($("#v-dance"));
   renderCountdown($("#v-dance"));
@@ -1034,7 +1049,8 @@ function renderDanceResult() {
   const stats = danceStats(data);
   $("#dr-grade").textContent = data.grade ?? "-";
   $("#dr-title").textContent = done ? "DANCE COMPLETE!" : "FINISHING…";
-  $("#dr-sub").textContent = done ? `${data.player ?? app.session.player?.name ?? "Player"} · ${causeText({ ...data, mode: "dance" })}` : "Waiting for the result…";
+  const levelText = data.level ? ` · ${LEVEL_NAME[data.level] ?? data.level}${data.song_title ? ` (${data.song_title})` : ""}` : "";
+  $("#dr-sub").textContent = done ? `${data.player ?? app.session.player?.name ?? "Player"}${levelText} · ${causeText({ ...data, mode: "dance" })}` : "Waiting for the result…";
   $("#dr-score").textContent = num(data.score) ? data.score.toLocaleString("en-US") : "--";
   const standing = round?.standing;
   const ribbon = $("#dr-ribbon");
@@ -1344,7 +1360,7 @@ async function loadBoard() {
   const b = app.board;
   try {
     const [lb, all, sniper] = await Promise.all([
-      api(`/api/leaderboard?limit=7&mode=${b.lbMode}`),
+      api(`/api/leaderboard?limit=7&mode=${b.lbMode}${b.lbMode === "dance" ? `&level=${b.lbLevel}` : ""}`),
       api("/api/rounds?page=1&page_size=1"),
       b.lbMode === "sniper" ? api("/api/sniper/board?limit=5") : null,
     ]);
@@ -1391,7 +1407,10 @@ function renderBoard() {
   $$("[data-lb]").forEach((x) => x.classList.toggle("active", x.dataset.lb === b.lbMode));
   const sniperBoard = b.lbMode === "sniper";
   const danceBoard = b.lbMode === "dance";
-  $("#lb-title").textContent = sniperBoard ? "SNIPER · 2 PLAYERS" : danceBoard ? "JUST DANCE · TOP SCORES" : "FASTEST FINISH · TOP 7";
+  $("#lb-title").textContent = sniperBoard ? "SNIPER · 2 PLAYERS"
+    : danceBoard ? `JUST DANCE · ${LEVEL_NAME[b.lbLevel] ?? "EASY"} · TOP SCORES` : "FASTEST FINISH · TOP 7";
+  $("#lb-levels").hidden = !danceBoard;
+  $$("[data-lblevel]").forEach((x) => x.classList.toggle("active", x.dataset.lblevel === b.lbLevel));
   $("#lb-hint").textContent = sniperBoard ? "Runner vs sniper · updated after every round"
     : danceBoard ? "Best score per dancer · PERFECT 300 · GOOD 100 · combo bonus" : "Wins only · time from GREEN to touching the finish sensor";
   $("#lb").hidden = sniperBoard;
@@ -1750,6 +1769,7 @@ function bindEvents() {
     sendCmd("start");
   });
   $$("#v-setup [data-mode]").forEach((b) => b.addEventListener("click", () => chooseMode(b.dataset.mode)));
+  $$("#level-picker [data-level]").forEach((b) => b.addEventListener("click", () => chooseMode("dance", b.dataset.level)));
   for (const role of ["runner", "sniper"]) {
     const box = $(`#${role}-name`);
     box.addEventListener("input", () => {
@@ -1772,7 +1792,11 @@ function bindEvents() {
   $("#cal-back").addEventListener("click", backToSetup);
   $("#board-back").addEventListener("click", () => setTab("live"));
   $("#dr-again").addEventListener("click", () => { app.dismissed = currentRoundId(); lastSetupKey = ""; schedule(); });
-  $("#dr-board").addEventListener("click", () => { app.board.lbMode = "dance"; setTab("board"); setSub("overview"); });
+  $("#dr-board").addEventListener("click", () => {
+    app.board.lbMode = "dance";
+    app.board.lbLevel = roundData().data.level ?? app.session.level ?? "easy";
+    setTab("board"); setSub("overview");
+  });
   $("#dr-replay").addEventListener("click", () => { const id = currentRoundId(); if (id) { setTab("board"); openDetail(id); } });
   $("#res-board").addEventListener("click", () => { setTab("board"); setSub("overview"); });
   $("#res-replay").addEventListener("click", () => openVideo($("#res-replay").dataset.url));
@@ -1799,6 +1823,7 @@ function bindEvents() {
   });
 
   $$("[data-lb]").forEach((b) => b.addEventListener("click", () => { app.board.lbMode = b.dataset.lb; loadBoard(); }));
+  $$("[data-lblevel]").forEach((b) => b.addEventListener("click", () => { app.board.lbLevel = b.dataset.lblevel; loadBoard(); }));
   $("#last-open").addEventListener("click", () => { const last = app.board.overview?.last; if (last) openDetail(last.round_id); });
   $("#hist-open").addEventListener("click", () => setSub("history"));
   $$("[data-result]").forEach((b) => b.addEventListener("click", () => { app.board.result = b.dataset.result; app.board.page = 1; loadBoard(); }));

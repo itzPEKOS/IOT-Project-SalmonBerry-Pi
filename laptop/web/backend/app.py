@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from backend.clips import (ConversionFailed, LocalClips, SupabaseClips, UploadFailed, detect_kind, mjpeg_to_mp4,
                            remove_tree)
 from backend.insights import InsightsService
-from backend.store import DEFAULT_MODE, Store, clean_mode, clean_name
+from backend.store import DEFAULT_LEVEL, DEFAULT_MODE, Store, clean_mode, clean_name
 from backend.tracker import MEDIA, MODE, PLAYING, RESULT, STATE, SUMMARY, GameTracker
 
 log = logging.getLogger("uvicorn.error")
@@ -43,6 +43,7 @@ SCREEN_STATUS = f"rlgl/status/{SCREEN_ID}"
 GAME_CMD = "rlgl/cmd/game"  # หน้าเว็บสั่ง game engine: calibrate / เริ่ม / เปลี่ยนไฟ / ยกเลิก
 OWN_TOPICS = {SUMMARY, MEDIA, MODE, BACKEND_STATUS, SCREEN_STATUS, GAME_CMD}
 GameMode = Literal["rlgl", "sniper", "dance"]
+DanceLevel = Literal["easy", "medium"]  # JUST DANCE: easy = Last Christmas, medium = Christmas Tree Farm
 # start = ปุ่มเดียวกับ joystick (calibrate / เริ่มเล่น / เปลี่ยนไฟ), touch = แตะเส้นชัยแทน sensor
 SERVER_PATHS = ("/api", "/clips", "/dev", "/ws", "/docs", "/redoc", "/openapi", "/sfx")  # ไม่ใช่ไฟล์หน้าเว็บ
 ROUND_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -157,6 +158,7 @@ class Hub:
         self.player_id = self.player_name = None  # คนที่จะเล่นรอบถัดไป (โหมด sniper = runner)
         self.sniper_id = self.sniper_name = None  # โหมด sniper: คนเล็งและยิงของรอบถัดไป
         self.mode = DEFAULT_MODE  # โหมดที่เลือกจากหน้าเว็บ (game engine อ่านจาก rlgl/game/mode)
+        self.level = DEFAULT_LEVEL  # JUST DANCE: ระดับที่เลือก ส่งไปกับ rlgl/game/mode
         self.saved_round = None
         self.tracker = GameTracker(weight_kg=weight_kg)
         self.queues = set()
@@ -235,14 +237,16 @@ class Hub:
     def send_status(self, topic, device, online):
         self.send(topic, {"status": "online" if online else "offline"}, device=device, retain=True)
 
-    def choose_mode(self, mode):
+    def choose_mode(self, mode, level=None):
         self.mode = mode
-        self.send(MODE, {"mode": mode}, retain=True)
+        if level:
+            self.level = level
+        self.send(MODE, {"mode": mode, "level": self.level}, retain=True)
 
     def announce(self):
         self.send_status(BACKEND_STATUS, BACKEND_ID, True)
         self.send_status(SCREEN_STATUS, SCREEN_ID, self.displays > 0)
-        self.send(MODE, {"mode": self.mode}, retain=True)
+        self.send(MODE, {"mode": self.mode, "level": self.level}, retain=True)
 
     def display_changed(self, delta):
         was_online = self.displays > 0
@@ -315,6 +319,7 @@ class PlayerName(BaseModel):
 
 class ModeChoice(BaseModel):
     mode: GameMode
+    level: DanceLevel | None = None  # ไม่ส่ง = ใช้ระดับเดิม
 
 
 class GameCommand(BaseModel):
@@ -481,9 +486,10 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
                 "player_weight_kg": settings.player_weight_kg}
 
     def session():
-        stats = store.player_stats(hub.player_name, hub.mode) if hub.player_name else None
+        stats = store.player_stats(hub.player_name, hub.mode, hub.level) if hub.player_name else None
         sniper = store.sniper_stats(hub.sniper_name) if hub.sniper_name else None
-        return {"player": stats, "sniper": sniper, "next_round_number": store.next_number(), "mode": hub.mode}
+        return {"player": stats, "sniper": sniper, "next_round_number": store.next_number(), "mode": hub.mode,
+                "level": hub.level}
 
     def same_as(name, other):
         """โหมด sniper: runner กับ sniper ต้องเป็นคนละคน"""
@@ -501,7 +507,7 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
 
     @app.post("/api/mode")
     async def set_mode(body: ModeChoice):
-        hub.choose_mode(body.mode)
+        hub.choose_mode(body.mode, body.level)
         return session()
 
     @app.get("/api/session")
@@ -547,15 +553,16 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
         return {"players": store.recent_players(limit)}
 
     @app.get("/api/players/{name}")
-    async def player_detail(name: str, mode: GameMode = DEFAULT_MODE):
-        stats = store.player_stats(name, mode)
+    async def player_detail(name: str, mode: GameMode = DEFAULT_MODE, level: DanceLevel = DEFAULT_LEVEL):
+        stats = store.player_stats(name, mode, level)
         if stats is None:
             raise HTTPException(404, "unknown player")
         return stats
 
     @app.get("/api/leaderboard")
-    async def leaderboard(limit: int = Query(7, ge=1, le=50), mode: GameMode = DEFAULT_MODE):
-        return {"entries": store.leaderboard(limit, mode)}
+    async def leaderboard(limit: int = Query(7, ge=1, le=50), mode: GameMode = DEFAULT_MODE,
+                          level: DanceLevel = DEFAULT_LEVEL):
+        return {"entries": store.leaderboard(limit, mode, level)}
 
     @app.get("/api/insights")
     async def game_insights(mode: GameMode = DEFAULT_MODE):

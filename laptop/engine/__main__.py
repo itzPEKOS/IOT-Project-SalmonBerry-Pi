@@ -33,14 +33,23 @@ ENV_FILE = pathlib.Path(__file__).resolve().parent.parent / "infra" / ".env"
 SONG_FILE = pathlib.Path(__file__).resolve().parent.parent.parent / "sfx" / "dance.json"  # เพลงของ JUST DANCE
 
 
-def load_song():
-    """จังหวะเพลงของ JUST DANCE (bpm, offset_s, duration_s) จาก sfx/dance.json ไม่มีไฟล์ = ไม่ตรงจังหวะ"""
+def load_songs():
+    """เพลงของ JUST DANCE แต่ละระดับจาก sfx/dance.json: {"easy": {file, title, bpm, offset_s, duration_s}, ...}
+    ไฟล์แบบเก่า (มี bpm ที่ชั้นบนสุด) = เพลงเดียวของระดับ easy · ไม่มีไฟล์ = ไม่ตรงจังหวะ"""
     try:
-        song = json.loads(SONG_FILE.read_text(encoding="utf-8"))
-        return {"bpm": float(song["bpm"]), "offset_s": float(song.get("offset_s", 0)),
-                "duration_s": float(song.get("duration_s", 60))}
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+        data = json.loads(SONG_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    levels = data.get("levels") if isinstance(data, dict) and "levels" in data else {"easy": data}
+    songs = {}
+    for level, song in (levels or {}).items():
+        try:
+            songs[level] = {"file": str(song.get("file", "")), "title": str(song.get("title", "")),
+                            "bpm": float(song["bpm"]), "offset_s": float(song.get("offset_s", 0)),
+                            "duration_s": float(song.get("duration_s", 60))}
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return songs
 
 
 def load_env():
@@ -158,16 +167,20 @@ class Runner:
 
     @staticmethod
     def song_settings(args):
-        """ท่าของ JUST DANCE ตรงจังหวะเพลง: bpm / จุดเริ่ม / ความยาวจาก sfx/dance.json (--dance-bpm ทับได้)"""
-        song = load_song()
-        bpm = args.dance_bpm if args.dance_bpm is not None else song["bpm"] if song else 0.0
-        if bpm <= 0:
-            return {"dance_bpm": 0.0}
+        """ท่าของ JUST DANCE ตรงจังหวะเพลง: เพลงของแต่ละระดับ (bpm / จุดเริ่ม / ความยาว) จาก sfx/dance.json
+        --dance-bpm ทับ bpm ของทุกระดับ (0 = ไม่ตรงจังหวะ)"""
+        songs = load_songs()
+        levels = {}
+        for level, song in songs.items():
+            bpm = args.dance_bpm if args.dance_bpm is not None else song["bpm"]
+            levels[level] = {"dance_bpm": max(0.0, bpm), "dance_offset_s": song["offset_s"],
+                             "dance_song_s": song["duration_s"], "dance_song_file": song["file"],
+                             "dance_song_title": song["title"]}
         beats = max(6, args.dance_pose_beats)  # น้อยกว่า 6 บีตแตะไม่ทัน
-        return {"dance_bpm": bpm, "dance_offset_s": song["offset_s"] if song else 0.0,
-                "dance_song_s": song["duration_s"] if song else 60.0,
-                "dance_pose_beats": beats, "dance_window_beats": beats - 2,
-                "dance_drag_lead_beats": min(2.0, beats / 4), "dance_drag_slide_beats": beats - 2 - min(2.0, beats / 4) - 0.5}
+        base = dict(levels.get("easy") or {"dance_bpm": max(0.0, args.dance_bpm or 0.0)})
+        base.update(dance_pose_beats=beats, dance_window_beats=beats - 2, dance_drag_lead_beats=min(2.0, beats / 4),
+                    dance_drag_slide_beats=beats - 2 - min(2.0, beats / 4) - 0.5, dance_levels=levels)
+        return base
 
     def publish(self, topic, body, qos=0, retain=False):
         self.client.publish(topic, self._wrap(body), qos=qos, retain=retain)
@@ -269,7 +282,8 @@ class Runner:
                 mode.append("ตัดสินจากกล้องอย่างเดียว")
             mode.append(f"เช็ก sensor: {', '.join(c.sensors) or 'ไม่เช็ก'}")
             mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ (lock {c.lock_limit_s:g} วิ)"
-                        + (f" · dance ตรงจังหวะเพลง {c.dance_bpm:g} BPM {c.dance_song_s:g} วิ" if c.dance_bpm > 0
+                        + (" · dance " + ", ".join(f"{lv} = {v['dance_song_title'] or v['dance_song_file']} {v['dance_bpm']:g} BPM"
+                                                   for lv, v in c.dance_levels.items()) if c.dance_levels
                            else f" · dance {c.dance_poses} ท่า × {c.dance_pose_s:g} วิ"))
             say(" | ".join(mode))
         try:

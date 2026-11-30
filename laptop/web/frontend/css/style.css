@@ -719,3 +719,24 @@ table.history td.cause.lose { color: var(--red); }
 .dn-mini .card i.h { background: var(--text); }
 .dt .tag { font-size: 10px; padding: 4px 6px; }
 .dt .disc { border-width: 4px; }
+
+/* JUST DANCE: เลือกระดับ (EASY = Last Christmas, MEDIUM = Christmas Tree Farm) */
+.level-picker { display: grid; grid-template-columns: auto 1fr 1fr; gap: 16px; align-items: stretch; }
+.level-picker > .label { align-self: center; padding-right: 6px; }
+.level-card { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name dots" "song song" "note note"; gap: 8px 14px;
+  padding: 14px 18px; cursor: pointer; text-align: left; color: var(--muted); background: var(--bg-inset);
+  border: 4px solid var(--border-light); font: inherit; }
+.level-card:hover { border-color: var(--muted); }
+.level-card b { grid-area: name; font-family: var(--pixel); font-weight: normal; font-size: 20px; letter-spacing: 1px; }
+.level-card .lv-song { grid-area: song; font-family: var(--pixel); font-size: 11px; letter-spacing: 1px; }
+.level-card .lv-note { grid-area: note; font-size: 15px; }
+.level-card .lv-dots { grid-area: dots; display: flex; gap: 6px; align-items: center; }
+.level-card .lv-dots i { width: 14px; height: 14px; border-radius: 50%; border: 3px solid currentColor; }
+.level-card .lv-dots i.off { opacity: .25; }
+.level-card.active { color: var(--text); background: var(--bg-panel-alt); border-color: var(--pink); box-shadow: var(--shadow-l); }
+.level-card.active[data-level="easy"] b { color: var(--green); }
+.level-card.active[data-level="medium"] b { color: var(--yellow); }
+.level-card.active .lv-dots i { background: var(--pink); border-color: var(--pink); }
+.level-card.active .lv-dots i.off { background: none; border-color: var(--border-light); opacity: 1; }
+#lb-levels { margin-left: 12px; }
+@media (max-width: 900px) { .level-picker { grid-template-columns: 1fr; } }

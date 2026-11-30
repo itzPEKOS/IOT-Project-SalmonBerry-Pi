@@ -18,6 +18,8 @@ NAME = re.compile(r"[A-Z0-9_-]{1,10}")
 ROUND_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 RESULTS = {"WIN", "GAME_OVER", "ABORTED"}
 MODES = ("rlgl", "sniper", "dance")
+LEVELS = ("easy", "medium")  # JUST DANCE: ระดับความยาก (รอบเก่าที่ไม่มีระดับ = easy)
+DEFAULT_LEVEL = "easy"
 DEFAULT_MODE = "rlgl"
 FINISHED = "result IN ('WIN', 'GAME_OVER')"
 TEXT_MAX = 32
@@ -26,13 +28,14 @@ TEXT_MAX = 32
 RESULT_FIELDS = {"reason": str, "duration_s": float, "caught_part": str, "caught_red_s": float,
                  "caught_score_ratio": float, "bpm_rest": float, "hits": float, "dodges": float,
                  "shots": float, "misses": float, "lives_left": float, "limit_s": float,
-                 "score": float, "perfect": float, "good": float, "max_combo": float, "poses": float, "grade": str}
+                 "score": float, "perfect": float, "good": float, "max_combo": float, "poses": float, "grade": str,
+                 "level": str}
 # คอลัมน์ที่เพิ่มทีหลัง: ฐานข้อมูลเก่าจะถูกเพิ่มให้ตอนเปิด
 ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INTEGER", "dodges": "INTEGER",
                  "sniper_id": "INTEGER REFERENCES players(id)", "shots": "INTEGER", "misses": "INTEGER",
                  "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT", "calories_kcal": "REAL",
                  "score": "INTEGER", "perfect": "INTEGER", "good": "INTEGER", "max_combo": "INTEGER",
-                 "poses": "INTEGER", "grade": "TEXT", "pose_log": "TEXT"}
+                 "poses": "INTEGER", "grade": "TEXT", "pose_log": "TEXT", "level": "TEXT"}
 SHOT_LOG_MAX = 200  # นัดต่อรอบที่เก็บได้ (60 วิ ยิงได้ไม่เกิน 120 นัดเพราะ reload 0.5 วิ)
 POSE_LOG_MAX = 100  # ท่าต่อรอบที่เก็บได้ (ค่าเริ่มต้น 16 ท่า)
 JUDGEMENTS = ("perfect", "good", "miss")
@@ -78,7 +81,7 @@ SELECT r.id AS number, r.round_id, r.mode, p.name AS player, s.name AS sniper, r
        r.distance_cm, r.bpm_rest, r.bpm_avg, r.bpm_max, r.red_light_count, r.red_motion_max,
        r.red_acc_peak_max, r.closest_call, r.hits, r.dodges, r.shots, r.misses, r.lives_left, r.limit_s,
        r.shot_log, r.calories_kcal, r.score, r.perfect, r.good, r.max_combo, r.poses, r.grade, r.pose_log,
-       r.clip_file
+       r.clip_file, CASE WHEN r.mode = 'dance' THEN COALESCE(r.level, 'easy') END AS level
 FROM rounds r LEFT JOIN players p ON p.id = r.player_id LEFT JOIN players s ON s.id = r.sniper_id
 """
 SNIPER_DONE = f"r.mode = 'sniper' AND r.{FINISHED}"
@@ -88,6 +91,11 @@ DANCE_DONE = f"r.mode = 'dance' AND r.{FINISHED} AND r.score IS NOT NULL"
 def clean_mode(raw):
     """คืนชื่อโหมดที่ใช้ได้ หรือ None"""
     return raw if raw in MODES else None
+
+
+def clean_level(raw):
+    """คืนระดับ JUST DANCE ที่ใช้ได้ หรือ None"""
+    return raw if raw in LEVELS else None
 
 
 def clean_name(raw):
@@ -227,13 +235,13 @@ class Store:
         row = self._one("SELECT id FROM players WHERE name = ?", clean_name(name))
         return row["id"] if row else None
 
-    def player_stats(self, name, mode=DEFAULT_MODE):
+    def player_stats(self, name, mode=DEFAULT_MODE, level=DEFAULT_LEVEL):
         """ตัวเลขของผู้เล่นในโหมดนั้น"""
         player = self._one("SELECT id, name FROM players WHERE name = ?", clean_name(name))
         if player is None:
             return None
         if mode == "dance":
-            return self.dance_stats(player)
+            return self.dance_stats(player, level)
         counts = self._one(
             f"SELECT COUNT(*) AS rounds_played, COALESCE(SUM(result = 'WIN'), 0) AS wins "
             f"FROM rounds WHERE player_id = ? AND mode = ? AND {FINISHED}", player["id"], mode)
@@ -277,6 +285,7 @@ class Store:
         # เผื่อ backend ไม่ได้เห็นตอนเริ่มรอบ
         self.start_round(round_id, None, clean_mode(payload.get("mode")) or DEFAULT_MODE)
         values = {field: _typed(payload.get(field), kind) for field, kind in RESULT_FIELDS.items()}
+        values["level"] = clean_level(values.get("level")) if payload.get("mode") == "dance" else None
         values.update(result=result, ended_at=self._now_ms(), shot_log=clean_shot_log(payload.get("shot_log")),
                       pose_log=clean_pose_log(payload.get("pose_log")))
         self._update(round_id, values, only_if="result IS NULL")
@@ -358,9 +367,9 @@ class Store:
                  "bpm_max": win["bpm_max"], "round_id": win["round_id"]}
                 for rank, (_, win) in enumerate(ordered, start=1)]
 
-    def leaderboard(self, limit=7, mode=DEFAULT_MODE):
+    def leaderboard(self, limit=7, mode=DEFAULT_MODE, level=DEFAULT_LEVEL):
         if mode == "dance":
-            return self.dance_ranking()[:limit]
+            return self.dance_ranking(level)[:limit]
         return self._ranking(mode=mode)[:limit]
 
     def standing(self, round_id):
@@ -474,13 +483,13 @@ class Store:
                 "best_ko_s": row["best_ko_s"] if row else None, "rank": row["rank"] if row else None}
 
     # ---------- โหมด JUST DANCE (คนเดียว) ----------
-    # อันดับ = คะแนนสูงสุดของแต่ละคน (คะแนนเท่ากัน คนที่ทำได้ก่อนอยู่บน)
+    # อันดับ = คะแนนสูงสุดของแต่ละคน (คะแนนเท่ากัน คนที่ทำได้ก่อนอยู่บน) แยกตามระดับ (EASY / MEDIUM คนละตาราง)
 
-    def _dance_rounds(self):
+    def _dance_rounds(self, level=DEFAULT_LEVEL):
         return self._all(
             "SELECT r.id, r.round_id, p.name AS player, r.score, r.grade, r.perfect, r.good, r.misses, r.max_combo, "
             "r.poses, r.calories_kcal, r.ended_at FROM rounds r JOIN players p ON p.id = r.player_id "
-            f"WHERE {DANCE_DONE} ORDER BY r.ended_at, r.id")
+            f"WHERE {DANCE_DONE} AND COALESCE(r.level, 'easy') = ? ORDER BY r.ended_at, r.id", level)
 
     @staticmethod
     def _dance_best(rows):
@@ -498,13 +507,14 @@ class Store:
                         "calories_kcal": r["calories_kcal"], "round_id": r["round_id"]})
         return out
 
-    def dance_ranking(self):
-        """TOP DANCERS: คะแนนดีที่สุดคนละหนึ่งแถว"""
-        return self._dance_best(self._dance_rounds())
+    def dance_ranking(self, level=DEFAULT_LEVEL):
+        """TOP DANCERS ของระดับนั้น: คะแนนดีที่สุดคนละหนึ่งแถว"""
+        return self._dance_best(self._dance_rounds(level))
 
     def dance_standing(self, round_id):
-        """รอบนี้เทียบกับรอบ dance ที่จบก่อนหน้า: อันดับ, สถิติส่วนตัว, สถิติใหม่ (คะแนน)"""
-        rows = self._dance_rounds()
+        """รอบนี้เทียบกับรอบ dance ระดับเดียวกันที่จบก่อนหน้า: อันดับ, สถิติส่วนตัว, สถิติใหม่ (คะแนน)"""
+        row = self._one("SELECT COALESCE(level, 'easy') AS level FROM rounds WHERE round_id = ?", round_id)
+        rows = self._dance_rounds(row["level"] if row else DEFAULT_LEVEL)
         position = next((i for i, r in enumerate(rows) if r["round_id"] == round_id), None)
         if position is None:
             return None
@@ -519,10 +529,10 @@ class Store:
         return {"rank": rank, "personal_best": not own or this["score"] > max(own), "new_record": new_record,
                 "beaten": beaten}
 
-    def dance_stats(self, player):
-        counts = self._one(f"SELECT COUNT(*) AS rounds_played FROM rounds r WHERE r.player_id = ? AND {DANCE_DONE}",
-                           player["id"])
-        entry = next((e for e in self.dance_ranking() if e["player"] == player["name"]), None)
+    def dance_stats(self, player, level=DEFAULT_LEVEL):
+        counts = self._one(f"SELECT COUNT(*) AS rounds_played FROM rounds r WHERE r.player_id = ? AND {DANCE_DONE} "
+                           "AND COALESCE(r.level, 'easy') = ?", player["id"], level)
+        entry = next((e for e in self.dance_ranking(level) if e["player"] == player["name"]), None)
         return {"name": player["name"], "rounds_played": counts["rounds_played"], "wins": counts["rounds_played"],
                 "best_score": entry["score"] if entry else None, "best_s": None,
                 "rank": entry["rank"] if entry else None}
