@@ -29,7 +29,7 @@
    ```
 
    ภาพสดอยู่ที่ `http://<IP Pi>:8000/stream` ส่วน `--backend` ใช้ส่งคลิปของรอบให้ laptop
-3. **ESP:** แก้ `WIFI_SSID`, `WIFI_PASS`, `MQTT_HOST` (IP ของ Pi) ในส่วน CONFIG บนสุดของ `esp32/wrist/wrist.ino` และ `esp32/finish/finish.ino` แล้วแฟลช **อย่า commit รหัส Wi-Fi จริง**
+3. **ESP:** แก้ `WIFI_SSID`, `WIFI_PASS`, `MQTT_HOSTS` (IP ของ Pi ใส่ได้หลายตัว ESP ลองทีละตัวเอง) ในส่วน CONFIG บนสุดของ `esp32/wrist/wrist.ino` และ `esp32/finish/finish.ino` แล้วแฟลช **อย่า commit รหัส Wi-Fi จริง**
 4. **laptop: Docker** (InfluxDB, Telegraf, Grafana) ในโฟลเดอร์ `laptop\infra`:
 
    ```powershell
@@ -45,7 +45,7 @@
 python set_broker_ip.py <IP ใหม่>
 ```
 
-แล้วแก้ `MQTT_HOST` ใน `.ino` ของ ESP แต่ละตัว และแฟลชใหม่
+แล้วเพิ่ม IP ใหม่ใน `MQTT_HOSTS` ของ `.ino` ของ ESP แต่ละตัว และแฟลชใหม่
 
 ## ห้าม commit (repo เป็น public)
 

@@ -84,7 +84,7 @@ MediaPipe มี 33 จุด แปลงเหลือ 17 ด้วย `MP_TO
 
 * เอกสาร คอมเมนต์ และข้อความถึงผู้ใช้เป็น**ภาษาไทย** ชื่อตัวแปร ฟังก์ชัน และ topic เป็นภาษาอังกฤษ
 * ข้อความที่วาดบนภาพด้วย `cv2.putText` ต้องเป็นภาษาอังกฤษ (OpenCV แสดงภาษาไทยไม่ได้)
-* IP ของ broker อ่านจาก config ที่เดียว: ESP ใช้ `MQTT_HOST` ในส่วน CONFIG บนสุดของ `.ino`, laptop ใช้ `laptop/infra/.env`
+* IP ของ broker อ่านจาก config ที่เดียว: ESP ใช้ `MQTT_HOSTS` ในส่วน CONFIG บนสุดของ `.ino`, laptop ใช้ `laptop/infra/.env`
 * MQTT topic ขึ้นต้นด้วย `rlgl/` เสมอ
 * โค้ดบน ESP ห้ามใช้ `delay()` ใน loop หลัก (โดยเฉพาะตอนกะพริบ LED) ใช้ `millis()` เพื่อให้ `client.loop()` ทำงานตลอด
 * อย่า commit ไฟล์โมเดลหรือผลทดสอบ: `*.pt`, `*.task`, `captures/`, `replays/` (อยู่ใน `.gitignore` แล้ว) และอย่า commit รหัส Wi-Fi จริงใน `.ino` (ใส่ `YOUR_PASSWORD` ไว้ใน repo)

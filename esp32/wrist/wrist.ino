@@ -15,6 +15,7 @@
 
 #include <PubSubClient.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <Wire.h>
 #include <math.h>
 #include <sys/time.h>
@@ -23,8 +24,15 @@
 // ===================== CONFIG (แก้ตรงนี้) =====================
 const char *WIFI_SSID = "PAI";
 const char *WIFI_PASS = "YOUR_PASSWORD";
-const char *MQTT_HOST =
-    "172.20.10.2"; // IP ของเครื่องที่รัน Mosquitto (ตอนนี้ = laptop, ทีหลังเปลี่ยนเป็น Pi)
+// broker ใส่ได้หลายตัว (OR): ESP เลือกตัวที่อยู่วงเดียวกับ IP ของตัวเองก่อน ถ้าต่อไม่ได้ก็ลองตัวถัดไปวนไปเรื่อย ๆ
+// ย้ายไปใช้ hotspot อื่นได้โดยไม่ต้องแก้โค้ด (ดู IP ของ Pi ด้วย: hostname -I)
+// ชื่อที่ลงท้าย .local = ให้ ESP หา IP ของ Pi เองจากชื่อเครื่อง (mDNS) ใช้ตอน IP ของ Pi เปลี่ยน
+const char* MQTT_HOSTS[] = {
+  "192.168.137.212",        // hotspot ของ laptop (Windows)
+  "172.20.10.2",            // hotspot iPhone
+  "pi-6733162321.local",    // สำรอง: หาจากชื่อเครื่อง Pi
+};
+const int MQTT_HOST_COUNT = sizeof(MQTT_HOSTS) / sizeof(MQTT_HOSTS[0]);
 const uint16_t MQTT_PORT = 1883;
 const char *DEVICE_ID = "wrist-01";
 const char *NTP_SERVER = "pool.ntp.org"; // ถ้า hotspot ไม่มีเน็ต ใส่ IP ของ Pi แทนได้
@@ -93,6 +101,8 @@ uint32_t hrSeq = 0;
 uint32_t nextSampleUs = 0;
 uint32_t lastHrPubMs = 0;
 uint32_t lastMqttTry = 0;
+int mqttHostIdx = -1;      // broker ที่กำลังลอง (index ใน MQTT_HOSTS)
+IPAddress mqttNetIp;       // IP ของ ESP ตอนเลือก broker ล่าสุด (เปลี่ยน = เพิ่งต่อ Wi-Fi ใหม่)
 
 // =============================================================
 //  Utilities
@@ -334,8 +344,41 @@ void publishHr(uint32_t nowMs) {
 // =============================================================
 //  Wi-Fi / MQTT
 // =============================================================
+// เลือก broker ที่จะลองรอบนี้: เพิ่งได้ IP ใหม่ → เริ่มที่ตัวที่อยู่วงเดียวกัน (3 ส่วนแรกของ IP ตรงกัน) ไม่งั้นเลื่อนไปตัวถัดไป
+int nextMqttHost() {
+    IPAddress me = WiFi.localIP();
+    if ((uint32_t)me != (uint32_t)mqttNetIp) {
+        mqttNetIp = me;
+        for (int i = 0; i < MQTT_HOST_COUNT; i++) {
+            IPAddress ip;
+            if (ip.fromString(MQTT_HOSTS[i]) && ip[0] == me[0] && ip[1] == me[1] && ip[2] == me[2]) return mqttHostIdx = i;
+        }
+    }
+    mqttHostIdx = (mqttHostIdx + 1) % MQTT_HOST_COUNT;
+    return mqttHostIdx;
+}
+
+// แปลง broker เป็น IP: ตัวเลข IP ใช้ได้เลย, ชื่อ .local หาผ่าน mDNS, ชื่ออื่นใช้ DNS คืน false ถ้าหาไม่เจอ
+bool resolveMqttHost(const char* host, IPAddress& out) {
+    if (out.fromString(host)) return true;
+    String name(host);
+    if (!name.endsWith(".local")) return WiFi.hostByName(host, out) == 1;
+    static bool mdnsStarted = false;
+    if (!mdnsStarted) mdnsStarted = MDNS.begin(DEVICE_ID);
+    name.remove(name.length() - 6);  // ตัด ".local"
+    out = MDNS.queryHost(name, 1500);
+    return (uint32_t)out != 0;
+}
+
 bool mqttConnect() {
-    Serial.printf("[MQTT] connecting to %s:%u ... ", MQTT_HOST, MQTT_PORT);
+    const char* host = MQTT_HOSTS[nextMqttHost()];
+    IPAddress ip;
+    if (!resolveMqttHost(host, ip)) {
+        Serial.printf("[MQTT] หา %s ไม่เจอ ลองตัวถัดไป\n", host);
+        return false;
+    }
+    mqtt.setServer(ip, MQTT_PORT);
+    Serial.printf("[MQTT] connecting to %s (%s:%u) ... ", host, ip.toString().c_str(), MQTT_PORT);
     // LWT: ถ้าหลุดโดยไม่บอก broker จะประกาศ offline แทน (retain)
     bool ok = mqtt.connect(DEVICE_ID, nullptr, nullptr, TOPIC_STATUS, 1, true,
                            MSG_OFFLINE);
@@ -430,7 +473,7 @@ void setup() {
 
     configTime(0, 0, NTP_SERVER); // ts เป็น epoch UTC ms
 
-    mqtt.setServer(MQTT_HOST, MQTT_PORT);
+    // broker ตั้งตอนต่อใน mqttConnect() (ลองทีละตัวใน MQTT_HOSTS)
     mqtt.setKeepAlive(5); // หลุดแล้ว broker รู้ภายใน ~7 วินาที
     mqtt.setSocketTimeout(2);
     mqtt.setBufferSize(512);
