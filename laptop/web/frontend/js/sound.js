@@ -9,7 +9,10 @@ const EFFECTS = {
   hit: { file: "hit.mp3", volume: 0.9, start: 0.6 },    // ไฟล์เงียบ 0.6 วิแรก: ข้ามไป ให้ดังทันทีที่โดน
   win: { file: "win.mp3", volume: 0.9 },
   lose: { file: "lose.mp3", volume: 0.9, start: 0.3 },
+  green: { file: "voice_green.mp3", volume: 1.0 },  // เกม 1: เสียงพูด "Green light" ตอนไฟเขียว
+  red: { file: "voice_red.mp3", volume: 1.0 },      // เกม 1: เสียงพูด "Red light" ตอนกดเปลี่ยนเป็นไฟแดง (เริ่มช่วงเตือน)
 };
+const GO_TAIL_MS = 500;  // ปี๊บ GO ของ count_down.mp3 ยาวเลย GO ไปครึ่งวินาที: "Green light" แรกรอให้ปี๊บจบก่อน
 // เพลงพื้นหลัง: ชื่อ → รายการไฟล์ (หลายไฟล์ = เล่นต่อกันวนไป)
 const MUSIC = {
   lobby: ["bgm_christmas_1.mp3", "bgm_christmas_2.mp3"],  // หน้าเลือกเกม, calibrate, scoreboard
@@ -205,6 +208,17 @@ export function songStart(prev, payload, receivedMs) {
 
 /** เพลงพื้นหลังที่ควรเปิดตามหน้าจอและ state
  * คืน { track, pause } : track = ชื่อเพลง (null = ไม่มีเพลง), pause = หยุดชั่วคราวแต่จำตำแหน่ง */
+/** เสียงพูดของเกม 1 ตอนไฟเปลี่ยน: was = state ก่อนหน้าในรอบเดียวกัน (null = เพิ่งต่อเข้ามา ไม่เล่น)
+ * กดเปลี่ยนเป็นแดง → "Red light" ตั้งแต่ช่วงเตือน (TRANSITION 1.5 วิ) พูดจบพอดีตอนแดง, แดง → เขียว → "Green light"
+ * คืน { name, delayMs } หรือ null */
+export function lightVoice(was, state) {
+  if (!was || was === state) return null;
+  if (state === "GREEN_LIGHT") return { name: "green", delayMs: was === "COUNTDOWN" ? GO_TAIL_MS : 0 };
+  if (state === "TRANSITION" && was === "GREEN_LIGHT") return { name: "red", delayMs: 0 };
+  if (state === "RED_LIGHT" && was === "GREEN_LIGHT") return { name: "red", delayMs: 0 };  // ไม่มีช่วงเตือน
+  return null;
+}
+
 export function musicFor({ tab, screen, state, song }) {
   if (tab === "board") return { track: "lobby", pause: false };
   if (screen === "setup" || screen === "calibrate") return { track: "lobby", pause: false };

@@ -413,7 +413,19 @@ test("previous and next shot from the playhead", () => {
 });
 
 // ---------- เสียง ----------
-import { musicFor, songStart } from "../../frontend/js/sound.js";
+import { lightVoice, musicFor, songStart } from "../../frontend/js/sound.js";
+
+test("red light / green light voice plays when the light changes", () => {
+  assert.deepEqual(lightVoice("COUNTDOWN", "GREEN_LIGHT"), { name: "green", delayMs: 500 });  // รอปี๊บ GO จบ
+  assert.deepEqual(lightVoice("RED_LIGHT", "GREEN_LIGHT"), { name: "green", delayMs: 0 });
+  assert.deepEqual(lightVoice("GREEN_LIGHT", "TRANSITION"), { name: "red", delayMs: 0 });    // กดปุ่ม = เริ่มพูดเลย
+  assert.deepEqual(lightVoice("GREEN_LIGHT", "RED_LIGHT"), { name: "red", delayMs: 0 });
+  assert.equal(lightVoice("TRANSITION", "RED_LIGHT"), null);  // พูดไปแล้วตอนเริ่มเตือน
+  assert.equal(lightVoice(null, "GREEN_LIGHT"), null);        // เพิ่งเปิดหน้าเว็บกลางเกม
+  assert.equal(lightVoice("GREEN_LIGHT", "GREEN_LIGHT"), null);
+  assert.equal(lightVoice("COUNTDOWN", "DANCE"), null);
+  assert.equal(lightVoice("COUNTDOWN", "SNIPER"), null);
+});
 
 test("dance song start time keeps the least delayed message and does not jitter", () => {
   const a = songStart(null, { round_id: 7, state: "DANCE", song_t: 1.0 }, 10_000);

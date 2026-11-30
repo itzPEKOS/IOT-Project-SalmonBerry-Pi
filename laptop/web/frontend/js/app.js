@@ -11,7 +11,7 @@ import {
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
 import { bpmChart, timelineChart } from "./charts.js";
-import { Sound, musicFor, songStart } from "./sound.js";
+import { Sound, lightVoice, musicFor, songStart } from "./sound.js";
 
 const params = new URLSearchParams(location.search);
 const ROLE = params.get("role") === "viewer" ? "viewer" : "display";
@@ -159,6 +159,12 @@ function soundFor(before, payload) {
     sound.stop("countdown");
   } else if (was === "COUNTDOWN" && state !== "COUNTDOWN" && !PLAYING.includes(state)) {
     sound.cancelScheduled();  // ยกเลิกรอบระหว่างนับถอยหลัง
+  }
+  const voice = lightVoice(was, state);
+  if (voice) {
+    if (voice.name === "red") sound.cancelScheduled();     // "Green light" ที่รอปี๊บ GO จบยังไม่ทันพูด: ไม่ต้องพูดแล้ว
+    sound.stop(voice.name === "green" ? "red" : "green");  // กดสลับเร็ว ๆ: ไม่พูดทับกัน
+    sound.play(voice.name, voice.delayMs);
   }
   if (before?.round_id === payload.round_id) {
     const shotsUp = num(payload.shots) && num(before?.shots) && payload.shots > before.shots;
