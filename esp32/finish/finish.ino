@@ -113,6 +113,7 @@ const int      DIST_JUMP_CONFIRM = 4;    // ...จนกว่าจะเห็
 const float    DIST_SMOOTH      = 0.35;  // 0-1: น้อย = นิ่งแต่ตามช้า, มาก = ตามไวแต่สั่น
 const uint32_t SERVO_EVERY_MS   = 20;    // อัปเดต servo 50 ครั้ง/วินาที
 const uint32_t CAMERA_PUB_MS    = 200;   // ส่งมุมกล้องให้หน้าเว็บไม่เกิน 5 ครั้ง/วินาที
+const uint16_t MQTT_BUFFER      = 2048;  // ขนาดข้อความ MQTT สูงสุดที่รับ/ส่งได้ (state ของ JUST DANCE ~850 ไบต์)
 
 WiFiClient   net;
 PubSubClient mqtt(net);
@@ -533,7 +534,7 @@ void handleServo(uint32_t nowMs) {
 // =============================================================
 void onMqttMessage(char* topic, byte* payload, unsigned int len) {
   if (strcmp(topic, TOPIC_STATE) != 0) return;
-  char json[400];
+  static char json[MQTT_BUFFER];                   // static: ไม่กิน stack ของ loop
   unsigned int n = len < sizeof json - 1 ? len : sizeof json - 1;
   memcpy(json, payload, n);
   json[n] = '\0';
@@ -609,7 +610,10 @@ bool mqttConnect() {
   bool ok = mqtt.connect(DEVICE_ID, nullptr, nullptr, TOPIC_STATUS, 1, true, MSG_OFFLINE);
   if (ok) {
     mqtt.publish(TOPIC_STATUS, MSG_ONLINE, true);
-    mqtt.subscribe(TOPIC_STATE, 1);                // retain → ได้ state ปัจจุบันทันที
+    // QoS 0: ไม่ต้องตอบรับ ถ้าข้อความไหนรับไม่ได้ broker ก็ยังส่งข้อความถัดไปให้
+    // (QoS 1 + ข้อความใหญ่เกิน buffer = ESP ไม่ตอบรับ ครบ 20 ข้อความ broker หยุดส่ง state ให้ตัวนี้เลย)
+    // retain → ได้ state ปัจจุบันทันทีตอนต่อ และ engine ส่ง state ซ้ำทุกวินาทีระหว่างเล่น
+    mqtt.subscribe(TOPIC_STATE, 0);
     Serial.println("OK");
     flushPending();
   } else {
@@ -701,7 +705,7 @@ void setup() {
   mqtt.setCallback(onMqttMessage);
   mqtt.setKeepAlive(5);                          // หลุดแล้ว broker รู้ภายใน ~7 วินาที
   mqtt.setSocketTimeout(2);
-  mqtt.setBufferSize(512);
+  mqtt.setBufferSize(MQTT_BUFFER);               // state ของ JUST DANCE ยาวได้ ~850 ไบต์
   Serial.println("[BOOT] setup complete; waiting for MQTT game state");
   Serial.flush();
 }

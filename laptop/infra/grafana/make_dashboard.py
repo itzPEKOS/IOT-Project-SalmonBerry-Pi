@@ -128,6 +128,38 @@ def heart_chart(x, y, w=12):
         fieldConfig={"defaults": defaults, "overrides": overrides})
 
 
+TOUCH_TEXT = {"0": {"text": "ไม่แตะ", "color": "#808080"}, "1": {"text": "แตะ", "color": "green"}}
+
+
+def touch_panels(y):
+    """เส้นชัย (KY-036 บน ESP เส้นชัย): ESP ส่ง rlgl/gateway/finish เฉพาะตอนแตะ (touched = 1)
+    ช่วงที่ไม่มีข้อความ = ไม่แตะ"""
+    touched = ('from(bucket: "rlgl")\n  {range}\n'
+               '  |> filter(fn: (r) => r._measurement == "finish" and r._field == "touched")\n'
+               '  |> toFloat()\n  |> group()')
+    # สถานะตอนนี้: แตะภายใน 2 วินาทีล่าสุด = แตะ (ESP กันเด้ง 0.5 วินาที แตะ 1 ครั้งส่ง 1 ข้อความ)
+    now_query = touched.format(range="|> range(start: -2s)") + '\n  |> count()\n  |> map(fn: (r) => ({_value: if r._value > 0 then 1 else 0}))'
+    add("stat", "เส้นชัย (แตะ / ไม่แตะ)", now_query, 0, y, 6, 7,
+        fieldConfig={"defaults": {
+            "noValue": "ไม่แตะ", "color": {"mode": "fixed", "fixedColor": "#808080"},
+            "mappings": [{"type": "value", "options": TOUCH_TEXT}],
+            "thresholds": steps((None, "#808080"), (1, "green"))}, "overrides": []},
+        options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                 "colorMode": "background", "graphMode": "none", "textMode": "value"})
+    # ตามเวลา: แตะในช่วงไหน (ช่วงที่ไม่มีข้อความเติม 0 = ไม่แตะ)
+    timeline = (touched.format(range=RANGE) +
+                '\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: true)'
+                '\n  |> fill(value: 0.0)\n  |> keep(columns: ["_time", "_value"])')
+    add("state-timeline", "เส้นชัย: แตะเมื่อไร (เขียว = แตะ)", timeline, 6, y, 18, 7,
+        fieldConfig={"defaults": {
+            "displayName": "เส้นชัย", "color": {"mode": "thresholds"},
+            "mappings": [{"type": "value", "options": TOUCH_TEXT}],
+            "thresholds": steps((None, "#808080"), (1, "green")),
+            "custom": {"fillOpacity": 85, "lineWidth": 0}}, "overrides": []},
+        options={"showValue": "never", "mergeValues": True, "rowHeight": 0.8,
+                 "legend": {"showLegend": False}})
+
+
 STATE_COLORS = {
     "IDLE": "#808080", "CALIBRATE": "#808080", "GREEN_LIGHT": "green", "TRANSITION": "red",
     "RED_LIGHT": "red", "GAME_OVER": "dark-red", "WIN": "blue",
@@ -157,13 +189,15 @@ series("กล้อง: FPS", "vision", "fps", 12, 19, name="fps")
 # สัญญาณดิบของเซนเซอร์ชีพจร (ADC 0-4095): วางนิ้ว ~3000-4000, ไม่มีนิ้ว ~300, ค้างที่ 4095 หรือ 0 = สายหรือแรงดันผิด
 series("ชีพจร: สัญญาณดิบจากเซนเซอร์ (raw, 0-4095)", "heartrate", "raw", 0, 26, w=24, name="raw")
 
-row("ประวัติ (ตารางย้อนหลัง 7 วัน)", 33)
-table("ผลแต่ละรอบ", history("game_result", ["round_id", "result", "reason", "duration_s"]), 0, 34, 12, 9, window="7d",
+touch_panels(33)
+
+row("ประวัติ (ตารางย้อนหลัง 7 วัน)", 40)
+table("ผลแต่ละรอบ", history("game_result", ["round_id", "result", "reason", "duration_s"]), 0, 41, 12, 9, window="7d",
       columns=["_time", "result", "reason", "duration_s", "round_id"])
 table("สรุปของรอบ", history("game_summary", ["round_id", "bpm_avg", "bpm_max", "red_motion_max",
-                                             "red_acc_peak_max", "red_light_count"]), 12, 34, 12, 9, window="7d",
+                                             "red_acc_peak_max", "red_light_count"]), 12, 41, 12, 9, window="7d",
       columns=["_time", "bpm_avg", "bpm_max", "red_motion_max", "red_acc_peak_max", "red_light_count", "round_id"])
-table("คลิปวิดีโอ", history("media", ["round_id", "status", "video_url"]), 0, 43, 12, 8, window="7d",
+table("คลิปวิดีโอ", history("media", ["round_id", "status", "video_url"]), 0, 50, 12, 8, window="7d",
       columns=["_time", "round_id", "status", "video_url"],
       overrides=[{"matcher": {"id": "byName", "options": "video_url"},
                   "properties": [{"id": "links", "value": [{"title": "เปิดวิดีโอ", "url": "${__value.raw}",
@@ -172,7 +206,7 @@ table("สถานะอุปกรณ์",
       source("device_status", "status") +
       '\n  |> group(columns: ["device_id"])\n  |> sort(columns: ["_time"])\n  |> last()\n  |> group()'
       '\n  |> keep(columns: ["device_id", "_value", "_time"])\n  |> rename(columns: {_value: "status"})',
-      12, 43, 12, 8, window="7d", columns=["device_id", "status", "_time"])
+      12, 50, 12, 8, window="7d", columns=["device_id", "status", "_time"])
 
 dashboard = {
     "uid": "rlgl-main",
