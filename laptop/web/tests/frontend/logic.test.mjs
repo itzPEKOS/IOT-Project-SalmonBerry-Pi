@@ -413,7 +413,21 @@ test("previous and next shot from the playhead", () => {
 });
 
 // ---------- เสียง ----------
-import { musicFor } from "../../frontend/js/sound.js";
+import { musicFor, songStart } from "../../frontend/js/sound.js";
+
+test("dance song start time keeps the least delayed message and does not jitter", () => {
+  const a = songStart(null, { round_id: 7, state: "DANCE", song_t: 1.0 }, 10_000);
+  assert.deepEqual(a, { round: 7, at: 9_000 });
+  // ข้อความถัดไปมาช้ากว่า (เน็ตหน่วง 0.25 วิ): เวลาเริ่มเพลงไม่ขยับตาม
+  const b = songStart(a, { round_id: 7, state: "DANCE", song_t: 2.0 }, 11_250);
+  assert.deepEqual(b, { round: 7, at: 9_000 });
+  // ข้อความที่มาเร็วกว่าเดิม: ใช้ค่านั้น
+  assert.deepEqual(songStart(b, { round_id: 7, state: "DANCE", song_t: 3.0 }, 11_900), { round: 7, at: 8_900 });
+  // รอบใหม่เริ่มนับใหม่ / ข้อความที่ไม่ใช่ DANCE ไม่เปลี่ยนค่า
+  assert.deepEqual(songStart(b, { round_id: 8, state: "DANCE", song_t: 0 }, 50_000), { round: 8, at: 50_000 });
+  assert.equal(songStart(b, { round_id: 7, state: "WIN" }, 70_000), b);
+  assert.equal(songStart(null, { round_id: 7, state: "COUNTDOWN" }, 1), null);
+});
 
 test("background music follows the screen and pauses on red light", () => {
   assert.deepEqual(musicFor({ tab: "board", screen: null }), { track: "lobby", pause: false });

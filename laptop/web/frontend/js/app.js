@@ -10,7 +10,7 @@ import {
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
 import { bpmChart, timelineChart } from "./charts.js";
-import { Sound, musicFor } from "./sound.js";
+import { Sound, musicFor, songStart } from "./sound.js";
 
 const params = new URLSearchParams(location.search);
 const ROLE = params.get("role") === "viewer" ? "viewer" : "display";
@@ -33,7 +33,7 @@ const T = {
 };
 
 // เสียง: จอผู้เล่นเปิดเสียงเป็นค่าตั้งต้น จอคนดูปิดไว้ (กดปุ่ม SOUND ที่มุมบนเปลี่ยนได้ และจำไว้ใน browser นั้น)
-const sound = new Sound({ enabled: ROLE === "display" });
+const sound = new Sound({ enabled: ROLE === "display", role: ROLE });
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -152,6 +152,10 @@ function soundFor(before, payload) {
     // count_down.mp3 เริ่มพร้อมเลข 3 (หลัง animation intro_s)
     const lead = num(payload.starts_in_s) && num(payload.count_s) ? payload.starts_in_s - payload.count_s : 0;
     sound.play("countdown", Math.max(0, lead * 1000));
+  } else if (was === "COUNTDOWN" && state === "DANCE") {
+    // JUST DANCE: เพลงเริ่มตรง GO พอดี ตัดเสียงนับถอยหลัง (ปี๊บ GO ยาวเลย GO ไปอีกครึ่งวินาที) ไม่ให้ดังทับเพลง
+    sound.cancelScheduled();
+    sound.stop("countdown");
   } else if (was === "COUNTDOWN" && state !== "COUNTDOWN" && !PLAYING.includes(state)) {
     sound.cancelScheduled();  // ยกเลิกรอบระหว่างนับถอยหลัง
   }
@@ -187,6 +191,7 @@ function onMessage(topic, payload, now) {
   if (topic === T.state) {
     if (before?.round_id !== payload.round_id) app.limit = null;
     app.stateAt = now;
+    app.song = songStart(app.song, payload, now);  // JUST DANCE: เวลาเริ่มเพลงที่นิ่ง ไม่แกว่งตามเน็ต
     if (payload.state !== "IDLE") app.limit = roundLimit(app.limit, payload.remaining_s);
     if (num(payload.limit_s) && payload.state !== "IDLE") app.limit = payload.limit_s;  // engine บอกเวลาเต็มของรอบ
     if (before?.state === "COUNTDOWN" && ["GREEN_LIGHT", "SNIPER", "DANCE"].includes(payload.state)) app.goAt = now;
@@ -1010,7 +1015,7 @@ function renderDance() {
   const nextBox = $("#dn-next");
   if (nextBox.dataset.html !== nextHtml) { nextBox.innerHTML = nextHtml; nextBox.dataset.html = nextHtml; }
   // เพลงตรงกับเวลาเกม: engine ส่ง song_t (วินาทีตั้งแต่เริ่มเต้น) มากับทุก state
-  if (state.state === "DANCE" && num(state.song_t)) sound.sync(state.song_t + (now - (app.stateAt ?? now)) / 1000);
+  if (state.state === "DANCE" && app.song?.round === state.round_id) sound.sync((now - app.song.at) / 1000);
   renderDanceTargets(state, now);
   renderHearts($("#v-dance"));
   renderCountdown($("#v-dance"));

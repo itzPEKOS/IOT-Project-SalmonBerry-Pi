@@ -462,6 +462,8 @@ class DanceTargets:
     engine ส่งท่ามาใน rlgl/game/state: pose_n, pose = "lh:dx:dy,rh:dx:dy" (หน่วย = ความยาวลำตัว วัดจากกึ่งกลางไหล่,
     dx บวก = ขวาของผู้เล่น, dy บวก = ลงล่าง) Pi วางเป้าตามตำแหน่งและขนาดตัวตอนเริ่มท่า เป้าไม่เลื่อนตามตัวระหว่างท่า
     แตะ = ข้อมือ (มือ), ข้อเท้า (เท้า) หรือกึ่งกลางสะโพก (เอว) ที่โมเดลมั่นใจ >= min_conf เข้าไปในวงเป้า แตะแล้วนับค้าง
+    ต้อง "เข้า" วงหลังท่าเริ่มเท่านั้น: ถ้าตอนเป้าโผล่ส่วนนั้นอยู่ในวงอยู่แล้ว (เช่นเป้าอยู่ที่เดิมกับท่าก่อน) ต้องออกจากวงก่อน
+    (อยู่นอกวง หรือมองไม่เห็น ติดกัน arm_frames เฟรม) แล้วค่อยแตะใหม่ จึงนับ
     ท่าลาก (slider แบบ osu!) = "rh=dx:dy;dx:dy;..." วงเริ่มโผล่ drag_lead_s แล้วลูกบอลวิ่งตามเส้นใน drag_slide_s
     ทุกเฟรมระหว่างลูกบอลวิ่ง: ส่วนของร่างกายอยู่ในวงตาม (follow) ไหม → follow = สัดส่วนเฟรมที่อยู่บนลูกบอล
     ภาพของรอบ dance กลับซ้าย-ขวาเหมือนกระจก (ภาพสดและคลิป) ตำแหน่งเป้าที่ส่งออกเป็นพิกัดบนภาพที่กลับแล้ว (0-1)"""
@@ -477,8 +479,10 @@ class DanceTargets:
     SHOULDERS = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder")]
     HIPS = [JOINTS.index(n) for n in ("l_hip", "r_hip")]
 
-    def __init__(self, radius=0.22, min_radius_px=14.0, min_conf=0.4, rate_hz=10.0, follow=1.7, drag_size=0.75):
+    def __init__(self, radius=0.22, min_radius_px=14.0, min_conf=0.4, rate_hz=10.0, follow=1.7, drag_size=0.75,
+                 arm_frames=2):
         self.radius, self.min_radius_px, self.min_conf = radius, min_radius_px, min_conf
+        self.arm_frames = arm_frames  # เป้าที่ส่วนนั้นอยู่ในวงตั้งแต่ต้น: ต้องอยู่นอกวงติดกันกี่เฟรมก่อนนับการแตะ
         self.follow_scale = follow  # วงตามลูกบอล = รัศมีลูกบอล × ค่านี้ (ใหญ่กว่าที่เห็นนิดหน่อยให้ตามทัน)
         self.drag_size = drag_size  # ท่าลาก: รางและลูกบอลเล็กกว่าเป้าแตะ
         self.flip_votes = 0         # เฟรมติดกันที่ทิศของตัวไม่ตรงกับ axes ปัจจุบัน (กันสลับเพราะโมเดลพลาดเฟรมเดียว)
@@ -606,7 +610,8 @@ class DanceTargets:
                 x, y = place(float(bits[1]), float(bits[2]))
             except ValueError:
                 continue
-            self.targets.append({"part": bits[0], "x": x, "y": y, "r": r})
+            # armed = นับการแตะได้แล้ว (ส่วนนั้นอยู่นอกวงมาแล้ว) out = เฟรมติดกันที่อยู่นอกวง
+            self.targets.append({"part": bits[0], "x": x, "y": y, "r": r, "armed": False, "out": 0})
         self.next_pub = 0.0
 
     @staticmethod
@@ -635,7 +640,13 @@ class DanceTargets:
         for tg in self.targets:
             if tg["part"] in self.touched:
                 continue
-            if self.near(tg["part"], cur, full, tg["x"], tg["y"], tg["r"]):
+            inside = self.near(tg["part"], cur, full, tg["x"], tg["y"], tg["r"])
+            if not tg["armed"]:
+                # ยังไม่นับ: รอให้ส่วนนั้นออกจากวง (หรือหายจากภาพ) ติดกัน arm_frames เฟรมก่อน กันแตะติดทันทีตอนเป้าโผล่ทับตัว
+                tg["out"] = 0 if inside else tg["out"] + 1
+                tg["armed"] = tg["out"] >= self.arm_frames
+                continue
+            if inside:
                 self.touched.append(tg["part"])
                 new = True
         d = self.drag

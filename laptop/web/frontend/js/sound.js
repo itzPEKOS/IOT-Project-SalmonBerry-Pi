@@ -21,17 +21,21 @@ const MUSIC = {
 const SONG = "song:";
 const filesOf = (track) => MUSIC[track] ?? (track?.startsWith(SONG) ? [track.slice(SONG.length)] : []);
 const synced = (track) => track === "dance" || !!track?.startsWith(SONG);
-const SYNC_TOLERANCE_S = 0.15;
+// เพลงห่างจากเวลาเกมเกินนี้ถึงจะกระโดด (น้อยไปจะกระโดดบ่อยจนเพลงสะดุด / ได้ยินท่อนเดิมซ้ำ)
+const SYNC_TOLERANCE_S = 0.3;
 const MUSIC_VOLUME = 0.35;
-const STORAGE_KEY = "rlgl-sound";
+// จอผู้เล่นกับจอคนดูจำการเปิด/ปิดเสียงแยกกัน: เปิดเสียงบนจอคนดูในเครื่องเดียวกันแล้วจอผู้เล่นจะไม่มีเพลงซ้อนสองชุด
+const STORAGE_KEY = { display: "rlgl-sound", viewer: "rlgl-sound-viewer" };
 
 export class Sound {
-  constructor({ enabled = true } = {}) {
+  constructor({ enabled = true, role = "display" } = {}) {
+    this.storageKey = STORAGE_KEY[role] ?? STORAGE_KEY.display;
     let saved = null;
-    try { saved = localStorage.getItem(STORAGE_KEY); } catch { /* ใช้ค่าตั้งต้น */ }
+    try { saved = localStorage.getItem(this.storageKey); } catch { /* ใช้ค่าตั้งต้น */ }
     this.enabled = saved === null ? enabled : saved === "on";
     this.unlocked = false;
     this.effects = {};
+    this.playing = new Set();  // เสียงสั้นที่กำลังดังอยู่ (ไว้หยุดกลางคัน เช่นตัดเสียง GO ตอนเพลงเต้นเริ่ม)
     this.track = null;   // ชื่อเพลงที่ควรเล่นตอนนี้ (null = เงียบ)
     this.index = 0;      // ไฟล์ที่เท่าไรในรายการของเพลงนั้น
     this.music = new Audio();
@@ -55,11 +59,12 @@ export class Sound {
 
   setEnabled(on) {
     this.enabled = on;
-    try { localStorage.setItem(STORAGE_KEY, on ? "on" : "off"); } catch { /* ไม่จำก็ได้ */ }
+    try { localStorage.setItem(this.storageKey, on ? "on" : "off"); } catch { /* ไม่จำก็ได้ */ }
     if (on) this.resume();  // ถ้าตอนนี้ควรหยุดอยู่ (ไฟแดง) render ถัดไปจะหยุดให้เอง
     else {
       this.music.pause();
       this.cancelScheduled();
+      this.stop();
     }
   }
 
@@ -75,7 +80,19 @@ export class Sound {
     const audio = base.paused ? base : base.cloneNode();
     audio.volume = EFFECTS[name].volume;
     audio.currentTime = EFFECTS[name].start ?? 0;
-    audio.play().catch(() => {});
+    const entry = { name, audio };
+    this.playing.add(entry);
+    audio.addEventListener("ended", () => this.playing.delete(entry), { once: true });
+    audio.play().catch(() => this.playing.delete(entry));
+  }
+
+  /** หยุดเสียงสั้นที่กำลังดัง (name = เฉพาะเสียงนั้น, ไม่ใส่ = ทุกเสียง) */
+  stop(name) {
+    for (const entry of [...this.playing]) {
+      if (name && entry.name !== name) continue;
+      entry.audio.pause();
+      this.playing.delete(entry);
+    }
   }
 
   cancelScheduled() {
@@ -123,6 +140,16 @@ export class Sound {
     this.music.src = BASE + list[this.index];
     this.resume();
   }
+}
+
+/** JUST DANCE: เวลาที่เพลงเริ่ม (ms ตามนาฬิกาเครื่องนี้) จาก song_t ในข้อความ state ของ engine
+ * ข้อความแต่ละอันมาถึงช้าไม่เท่ากัน ถ้าเทียบกับข้อความล่าสุดเสมอ เวลาเกมจะแกว่งตามความหน่วงของเน็ตแล้วเพลงกระโดดไปมา
+ * จึงเก็บค่าที่เร็วที่สุดของรอบ (= ข้อความที่มาช้าน้อยที่สุด) คืน prev เดิมถ้าข้อความนี้ใช้ไม่ได้ */
+export function songStart(prev, payload, receivedMs) {
+  if (payload?.state !== "DANCE" || typeof payload.song_t !== "number" || !Number.isFinite(payload.song_t)) return prev ?? null;
+  const at = receivedMs - payload.song_t * 1000;
+  if (prev && prev.round === payload.round_id) return { round: prev.round, at: Math.min(prev.at, at) };
+  return { round: payload.round_id, at };
 }
 
 /** เพลงพื้นหลังที่ควรเปิดตามหน้าจอและ state
