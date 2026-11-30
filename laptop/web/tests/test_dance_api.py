@@ -6,7 +6,9 @@ from test_sniper_api import finish, state
 
 POSE_LOG = [{"n": 1, "t": 1.2, "pose": "HANDS UP", "result": "perfect", "touched": 2, "targets": 2, "time_s": 1.2, "points": 300},
             {"n": 2, "t": 6.6, "pose": "STAR L", "result": "miss", "touched": 1, "targets": 3, "time_s": None, "points": 25},
-            {"n": 3, "t": 8.9, "pose": "T-POSE", "result": "good", "touched": 2, "targets": 2, "time_s": 1.9, "points": 100}]
+            {"n": 3, "t": 8.9, "pose": "T-POSE", "result": "good", "touched": 2, "targets": 2, "time_s": 1.9, "points": 100},
+            {"n": 4, "t": 12.6, "pose": "HIP SWAY", "result": "perfect", "kind": "drag", "part": "w", "follow": 0.9,
+             "points": 330}]
 
 
 def dance(client, round_id, score, player=None, **extra):
@@ -41,7 +43,8 @@ def test_a_dance_round_is_saved_with_score_pose_log_and_calories(tmp_path):
         assert (saved["mode"], saved["player"], saved["result"], saved["score"], saved["grade"]) == \
                ("dance", "BERRY", "WIN", 425, "B")
         assert (saved["perfect"], saved["good"], saved["misses"], saved["max_combo"], saved["poses"]) == (1, 1, 1, 1, 3)
-        assert [p["result"] for p in saved["pose_log"]] == ["perfect", "miss", "good"]
+        assert [p["result"] for p in saved["pose_log"]] == ["perfect", "miss", "good", "perfect"]
+        assert (saved["pose_log"][3]["kind"], saved["pose_log"][3]["part"], saved["pose_log"][3]["follow"]) == ("drag", "w", 0.9)
         assert saved["pose_log"][1]["time_s"] is None and saved["pose_log"][0]["pose"] == "HANDS UP"
         assert saved["calories_kcal"] == 6.0 and saved["bpm_max"] == 128
         assert saved["standing"] == {"rank": 1, "personal_best": True, "new_record": True, "beaten": None}
@@ -69,5 +72,8 @@ def test_bad_pose_logs_are_not_stored():
     assert clean_pose_log([{"t": 1, "result": "great"}]) is None
     assert clean_pose_log([{"t": -1, "result": "miss"}]) is None
     assert clean_pose_log("x") is None and clean_pose_log([1]) is None
-    assert clean_pose_log([{"t": 2, "result": "miss"}]) == \
-        '[{"n":1,"t":2.0,"pose":null,"result":"miss","touched":null,"targets":null,"time_s":null,"points":0}]'
+    assert clean_pose_log([{"t": 2, "result": "miss"}]) == ('[{"n":1,"t":2.0,"pose":null,"result":"miss","kind":"touch",'
+                                                           '"part":null,"follow":null,"touched":null,"targets":null,'
+                                                           '"time_s":null,"points":0}]')
+    drag = clean_pose_log([{"t": 5, "result": "good", "kind": "drag", "part": "w", "follow": 1.7, "points": 100}])
+    assert '"kind":"drag","part":"w","follow":1.0' in drag

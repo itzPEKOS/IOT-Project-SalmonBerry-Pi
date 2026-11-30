@@ -696,3 +696,15 @@ table.history td.cause.lose { color: var(--red); }
 .game-card.active { padding: 16px 18px; }
 .game-text b { font-size: clamp(14px, 1.3vw, 20px); }
 .game-icon { width: 92px; height: 92px; }
+/* JUST DANCE แบบ osu!: วง approach หดเข้าหาเป้าตามเวลาที่เหลือ, เอว = เหลือง, slider (ท่าลาก) วาดเป็น SVG */
+.dt .ring { border-style: solid; border-width: 4px; opacity: .85; animation: none; transform: scale(var(--a, 1)); }
+.dt.w { --c: var(--yellow); }
+.dt.start .disc { inset: 0; }
+.dn-slider { position: absolute; inset: 0; overflow: visible; }
+.dn-follow { position: absolute; transform: translateY(-50%); font-family: var(--pixel); font-size: 16px; text-shadow: 2px 2px 0 var(--border-dark); }
+.dn-mini .card svg { position: absolute; inset: 0; }
+.dn-mini .card i.w { background: var(--yellow); }
+/* ป้ายของ dance อยู่ซ้ายบน (ใต้ชื่อผู้เล่น) ไม่บังเป้าเหนือหัวและ slider ที่มักอยู่กลางบน */
+.dn-alert { left: 20px; top: 150px; transform: none; align-items: flex-start; text-align: left; min-width: 0; width: min(380px, 30vw); }
+.dn-alert span { font-size: clamp(16px, 1.7vw, 24px); line-height: 1.3; }
+.dn-alert small { font-size: 15px; }

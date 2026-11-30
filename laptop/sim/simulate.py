@@ -251,7 +251,7 @@ class Round:
         great = แตะครบเร็วเกือบทุกท่า, mixed = มีช้าและพลาดบ้าง, sloppy = พลาดบ่อย"""
         import sys
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-        from engine.core import DANCE_TOUCH, MODE, Config, Engine, pose_text
+        from engine.core import DANCE_TOUCH, MODE, Config, Engine
 
         clock = {"t": time.time()}
         engine = Engine(Config(calib_s=5.0, sensors=(), require=(), dance_poses=12),
@@ -276,21 +276,32 @@ class Round:
                 self.d.send("wrist-01", "rlgl/wrist/heartrate", {"bpm": int(min(180, max(45, self.bpm)))})
                 self.d.send("gateway-01", "rlgl/gateway/vision", {"event": "heartbeat", "player_seen": 1, "fps": 18.0})
             if dancing and engine.pose_phase == "pose" and tick % 2 == 0:
-                pose = engine._pose()
-                if engine.pose_n not in plan:
-                    plan[engine.pose_n] = {part: random.uniform(fastest, slowest) if random.random() < chance else None
-                                           for part, _, _ in pose[1]}
+                name, touches, drag = engine._pose()
                 took = clock["t"] - engine.pose_t0
-                touched = [p for p, at in plan[engine.pose_n].items() if at is not None and took >= at]
-                # ตำแหน่งเป้าบนภาพที่กลับซ้าย-ขวาแล้ว: กึ่งกลางไหล่ (0.5, 0.31) ลำตัวยาว 100 px บนภาพ 640×480
-                targets = []
-                for item in pose_text(pose[1]).split(","):
-                    part, dx, dy = item.split(":")
-                    x = min(max(320 + float(dx) * 100, 35), 605) / 640
-                    y = min(max(150 + float(dy) * 100, 35), 445) / 480
-                    targets.append(f"{part}:{x:.3f}:{y:.3f}:0.055")
-                msg = {"round_id": engine.round_id, "pose_n": engine.pose_n, "touched": ",".join(touched),
-                       "targets": ",".join(targets), "player_seen": 1}
+                # ตำแหน่งบนภาพที่กลับซ้าย-ขวาแล้ว: กึ่งกลางไหล่ (0.5, 0.31) ลำตัวยาว 100 px บนภาพ 640×480
+                place = lambda dx, dy: (min(max(320 + dx * 100, 35), 605) / 640, min(max(150 + dy * 100, 35), 445) / 480)
+                msg = {"round_id": engine.round_id, "pose_n": engine.pose_n, "player_seen": 1, "touched": "",
+                       "targets": ",".join("%s:%.3f:%.3f:0.055" % (part, *place(dx, dy)) for part, dx, dy in touches)}
+                if drag:  # ท่าลาก: ตามลูกบอลได้ราว ๆ ตามฝีมือของ scenario
+                    if engine.pose_n not in plan:
+                        plan[engine.pose_n] = {"skill": min(1.0, max(0.0, random.gauss(chance - 0.05, 0.12))),
+                                               "samples": 0, "hits": 0, "done": False}
+                    p = plan[engine.pose_n]
+                    prog = (took - engine.c.dance_drag_lead_s) / engine.c.dance_drag_slide_s
+                    on = 0 <= prog <= 1 and random.random() < p["skill"]
+                    if 0 <= prog <= 1:
+                        p["samples"] += 1
+                        p["hits"] += on
+                    if prog > 1:
+                        p["done"] = True
+                    msg.update(drag="%s;0.055;" % drag[0] + ";".join("%.3f:%.3f" % place(dx, dy) for dx, dy in drag[1]),
+                               follow=round(p["hits"] / p["samples"], 2) if p["samples"] else 0.0, on=int(on),
+                               drag_done=int(p["done"]))
+                else:
+                    if engine.pose_n not in plan:
+                        plan[engine.pose_n] = {part: random.uniform(fastest, slowest) if random.random() < chance else None
+                                               for part, _, _ in touches}
+                    msg["touched"] = ",".join(part for part, at in plan[engine.pose_n].items() if at is not None and took >= at)
                 self.d.send("gateway-01", DANCE_TOUCH, msg)
                 engine.message(DANCE_TOUCH, msg)
             engine.tick()

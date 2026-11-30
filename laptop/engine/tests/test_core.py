@@ -890,7 +890,8 @@ def test_a_red_light_result_has_no_sniper_fields():
 # ---------- โหมด JUST DANCE ----------
 
 def dance_round(**overrides):
-    engine, clock, out = make(**{"dance_poses": 4, "dance_pose_s": 3.0, "dance_gap_s": 0.8, **overrides})
+    settings = {"dance_poses": 4, "dance_pose_s": 3.0, "dance_gap_s": 0.8, "dance_drag_every": 0, **overrides}
+    engine, clock, out = make(**settings)
     engine.message(MODE, {"mode": "dance"})
     round_id = start(engine, clock, out)
     run(engine, clock, 5.05)
@@ -902,7 +903,7 @@ def dance_round(**overrides):
 
 
 def wanted(body):
-    return [t.split(":")[0] for t in body["pose"].split(",")]
+    return [t.split(":")[0] for t in body["pose"].split(",") if "=" not in t]
 
 
 def touch(engine, round_id, parts, pose_n=None):
@@ -982,8 +983,69 @@ def test_the_joystick_does_nothing_while_dancing_and_abort_works():
 
 def test_dance_grade_and_pose_library_are_reachable():
     assert dance_grade(0, 16) == "D" and dance_grade(300 * 16, 16) == "A" and dance_grade(6000, 16) == "S"
-    for name, targets in DANCE_POSES:
+    for name, targets, drag in DANCE_POSES:
+        if drag:
+            part, path = drag
+            assert not targets and part in ("lh", "rh", "w") and 2 <= len(path) <= 8, name
+            for dx, dy in path:
+                assert abs(dx) <= 1.4 and -1.2 <= dy <= 2.6, name
+            continue
         assert 2 <= len(targets) <= 4, name
         assert len({p for p, _, _ in targets}) == len(targets), name
         for part, dx, dy in targets:
-            assert part in ("lh", "rh", "lf", "rf") and abs(dx) <= 1.4 and -1.1 <= dy <= 2.6, name
+            assert part in ("lh", "rh", "lf", "rf", "w") and abs(dx) <= 1.4 and -1.1 <= dy <= 2.6, name
+    assert sum(1 for _, _, d in DANCE_POSES if d) >= 4 and any(t[0] == "w" for _, ts, _ in DANCE_POSES for t in ts)
+
+
+def drag_round(**overrides):
+    """รอบที่ท่าที่ 2 เป็นท่าลากแน่นอน (dance_drag_every=1 = ท่าลากทุกครั้งที่ท่าก่อนหน้าไม่ใช่ท่าลาก)"""
+    engine, clock, out, round_id = dance_round(dance_drag_every=1, **overrides)
+    run(engine, clock, 0.2)
+    touch(engine, round_id, ["lh", "rh"])
+    run(engine, clock, 0.85)
+    assert engine.pose_n == 2 and engine._is_drag()
+    return engine, clock, out, round_id
+
+
+def follow(engine, round_id, ratio, done=0):
+    engine.message(DANCE_TOUCH, {"round_id": round_id, "pose_n": engine.pose_n, "touched": "", "follow": ratio,
+                                 "drag_done": done})
+
+
+def test_a_drag_pose_sends_the_slider_path_and_timing():
+    engine, clock, out, round_id = drag_round()
+    body = sent(out, STATE)[-1]
+    assert body["pose_kind"] == "drag" and "=" in body["pose"] and ";" in body["pose"]
+    assert (body["drag_lead_s"], body["drag_slide_s"], body["pose_window_s"]) == (0.8, 2.0, 3.2)
+    assert body["touched"] == "" and body["follow"] == 0
+
+
+def test_following_the_ball_most_of_the_way_is_perfect_when_the_pi_says_done():
+    engine, clock, out, round_id = drag_round()
+    run(engine, clock, 1.5)
+    follow(engine, round_id, 0.5)
+    assert engine.pose_phase == "pose"  # ยังไม่จบเส้น
+    run(engine, clock, 1.4)
+    follow(engine, round_id, 0.86, done=1)
+    log = engine.pose_log[-1]
+    assert (log["result"], log["kind"], log["follow"], log["part"]) == ("perfect", "drag", 0.86, DANCE_POSES[engine.dance_order[1]][2][0])
+    assert engine.combo == 2 and log["points"] == 330
+
+
+def test_a_drag_without_a_done_message_is_judged_at_the_end_with_the_last_follow():
+    engine, clock, out, round_id = drag_round()
+    follow(engine, round_id, 0.6)
+    run(engine, clock, 3.25)
+    assert engine.pose_log[-1]["result"] == "good"
+    engine2, clock2, _, round_id2 = drag_round()
+    follow(engine2, round_id2, 0.2)
+    run(engine2, clock2, 3.25)
+    assert engine2.pose_log[-1]["result"] == "miss" and engine2.combo == 0 and engine2.pose_log[-1]["points"] == 10
+
+
+def test_drag_poses_are_mixed_in_but_never_twice_in_a_row():
+    engine, clock, out, round_id = dance_round(dance_poses=40, dance_drag_every=3)
+    kinds = [bool(DANCE_POSES[i][2]) for i in engine.dance_order]
+    assert kinds[0] is False and 5 <= sum(kinds) <= 20
+    assert not any(a and b for a, b in zip(kinds, kinds[1:]))
+    assert engine._dance_limit() == round(sum((3.2 if k else 3.0) + 0.8 for k in kinds), 1)

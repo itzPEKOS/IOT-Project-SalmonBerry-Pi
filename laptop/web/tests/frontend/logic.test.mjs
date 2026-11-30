@@ -473,3 +473,22 @@ test("dance: pose time left counts down from the last state message", () => {
   assert.equal(poseLeft({ phase: "gap", pose_left_s: 3 }, 1000, 1000), 0);
   assert.equal(poseLeft({ phase: "pose", pose_left_s: 1 }, 0, 5000), 0);
 });
+
+import { dragProgress, miniDrag, parseDragPose, parseDragTargets, pointAt } from "../../frontend/js/logic.js";
+
+test("dance sliders: paths from the engine and the Pi, ball position and timing", () => {
+  const pose = "rh=1.20:-0.90;1.35:-0.30";
+  assert.deepEqual(parseDragPose(pose), { part: "rh", pts: [{ dx: 1.2, dy: -0.9 }, { dx: 1.35, dy: -0.3 }] });
+  assert.equal(parseDragPose("lh:-0.75:-1.00"), null);
+  assert.deepEqual(parseDragTargets("w;0.055;0.4:0.5;0.6:0.5"), { part: "w", r: 0.055, pts: [{ x: 0.4, y: 0.5 }, { x: 0.6, y: 0.5 }] });
+  assert.equal(parseDragTargets("zz;1;0:0;1:1"), null);
+  const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+  assert.deepEqual(pointAt(pts, 0.25), { x: 5, y: 0 });
+  assert.deepEqual(pointAt(pts, 0.75), { x: 10, y: 5 });
+  assert.deepEqual(pointAt(pts, 2), { x: 10, y: 10 });
+  const state = { phase: "pose", pose_window_s: 3.2, pose_left_s: 3.2, drag_lead_s: 0.8, drag_slide_s: 2 };
+  assert.equal(dragProgress(state, 0, 0), -0.4);
+  assert.equal(dragProgress(state, 0, 1800), 0.5);
+  assert.equal(dragProgress({ ...state, phase: "gap" }, 0, 0), 2);
+  assert.equal(miniDrag(pose).pts.length, 2);
+});

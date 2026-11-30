@@ -410,7 +410,7 @@ export function kcalPerSample(accRmsG, gyroRmsDps, weightKg = 60) {
 }
 
 // ---------------------------------------------------------------- JUST DANCE
-export const DANCE_PART_LABEL = { lh: "L HAND", rh: "R HAND", lf: "L FOOT", rf: "R FOOT" };
+export const DANCE_PART_LABEL = { lh: "L HAND", rh: "R HAND", lf: "L FOOT", rf: "R FOOT", w: "WAIST" };
 
 /** ท่าจาก game engine "lh:-0.75:-1.00,rh:..." → [{part, dx, dy}] (dx บวก = ขวาของผู้เล่น หน่วย = ความยาวลำตัว) */
 export function parsePose(text) {
@@ -433,14 +433,71 @@ export function partsOf(text) {
   return typeof text === "string" ? text.split(",").map((p) => p.trim()).filter((p) => DANCE_PART_LABEL[p]) : [];
 }
 
+/** ท่าลาก (slider) จาก game engine "rh=1.20:-0.90;1.35:-0.30" → {part, pts: [{dx, dy}]} หรือ null */
+export function parseDragPose(text) {
+  if (typeof text !== "string") return null;
+  const item = text.split(",").find((i) => i.includes("="));
+  if (!item) return null;
+  const [part, path] = item.split("=");
+  const pts = path.split(";").map((p) => p.split(":").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite))
+    .map(([dx, dy]) => ({ dx, dy }));
+  return DANCE_PART_LABEL[part] && pts.length >= 2 ? { part, pts } : null;
+}
+
+/** เส้นทาง slider จาก Pi "rh;0.055;x:y;x:y" → {part, r, pts: [{x, y}]} (0-1 บนภาพที่กลับแล้ว) หรือ null */
+export function parseDragTargets(text) {
+  if (typeof text !== "string" || !text) return null;
+  const [part, r, ...rest] = text.split(";");
+  const pts = rest.map((p) => p.split(":").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite))
+    .map(([x, y]) => ({ x, y }));
+  return DANCE_PART_LABEL[part] && Number.isFinite(Number(r)) && pts.length >= 2 ? { part, r: Number(r), pts } : null;
+}
+
+/** จุดบนเส้นหลายท่อนที่ระยะ p (0-1) ของความยาวทั้งเส้น (สูตรเดียวกับ Pi) */
+export function pointAt(pts, p) {
+  const seg = pts.slice(1).map((b, i) => Math.hypot(b.x - pts[i].x, b.y - pts[i].y));
+  const total = seg.reduce((a, b) => a + b, 0);
+  if (!total) return { ...pts[0] };
+  let left = Math.min(1, Math.max(0, p)) * total;
+  for (let i = 0; i < seg.length; i++) {
+    if (left <= seg[i] && seg[i] > 0) {
+      const k = left / seg[i];
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k, y: pts[i].y + (pts[i + 1].y - pts[i].y) * k };
+    }
+    left -= seg[i];
+  }
+  return { ...pts[pts.length - 1] };
+}
+
+/** ความคืบหน้าของลูกบอล slider: < 0 = ยังอยู่ช่วงวงเริ่มโผล่, 0-1 = กำลังวิ่ง, > 1 = ถึงปลายเส้นแล้ว */
+export function dragProgress(state, receivedMs, nowMs) {
+  if (!state || !isNumber(state.pose_window_s) || !isNumber(state.pose_left_s)) return -1;
+  const lead = isNumber(state.drag_lead_s) ? state.drag_lead_s : 0.8;
+  const slide = isNumber(state.drag_slide_s) && state.drag_slide_s > 0 ? state.drag_slide_s : 2;
+  const passed = state.phase === "pose" ? (nowMs - receivedMs) / 1000 : 0;
+  const elapsed = state.pose_window_s - state.pose_left_s + passed;
+  return state.phase === "pose" ? (elapsed - lead) / slide : 2;
+}
+
 /** ตำแหน่งจุดบนการ์ด NEXT (กว้าง w สูง h): กึ่งกลางไหล่อยู่ที่ (w/2, 0.3h) ความยาวลำตัว = 0.22h */
 export function miniPose(text, w = 108, h = 72) {
   const unit = h * 0.22;
-  return parsePose(text).map((t) => ({
-    part: t.part,
-    x: Math.round(Math.min(w - 6, Math.max(6, w / 2 + t.dx * unit))),
-    y: Math.round(Math.min(h - 6, Math.max(6, h * 0.3 + t.dy * unit))),
-  }));
+  const at = (dx, dy) => ({
+    x: Math.round(Math.min(w - 6, Math.max(6, w / 2 + dx * unit))),
+    y: Math.round(Math.min(h - 6, Math.max(6, h * 0.3 + dy * unit))),
+  });
+  return parsePose(text).map((t) => ({ part: t.part, ...at(t.dx, t.dy) }));
+}
+
+/** เส้น slider บนการ์ด NEXT (พิกัดเดียวกับ miniPose) หรือ null */
+export function miniDrag(text, w = 108, h = 72) {
+  const drag = parseDragPose(text);
+  if (!drag) return null;
+  const unit = h * 0.22;
+  return { part: drag.part, pts: drag.pts.map((p) => ({
+    x: Math.round(Math.min(w - 6, Math.max(6, w / 2 + p.dx * unit))),
+    y: Math.round(Math.min(h - 6, Math.max(6, h * 0.3 + p.dy * unit))),
+  })) };
 }
 
 /** ตัวเลขของรอบ dance: ท่าที่ผ่าน ความแม่น และจำนวนแต่ละผล จาก pose_log ถ้ามี ไม่มีใช้ยอดรวม */

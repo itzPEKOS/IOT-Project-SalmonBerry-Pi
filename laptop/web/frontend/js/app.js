@@ -3,8 +3,9 @@
 // เปิดเป็นจอคนดู:   http://<laptop>:8000/?role=viewer
 import {
   DANCE_PART_LABEL, DANCE_POSES, DANCE_POSE_S, PLAYING, ROUND_LIMIT_S, Recorder, SNIPER_LIMIT_S, SNIPER_LIVES, bpmFresh,
-  causeText, clipOffset, clock, controlsFor, countdown, countdownPhase, danceStats, duelOutcome, kcalPerSample, miniPose,
-  nearShot, parsePose, parseTargets, partName, partsOf, percent, poseLeft, poseMarks, progress, roundLabel, roundLimit,
+  causeText, clipOffset, clock, controlsFor, countdown, countdownPhase, danceStats, dragProgress, duelOutcome, kcalPerSample,
+  miniDrag, miniPose, nearShot, parseDragPose, parseDragTargets, parsePose, parseTargets, partName, partsOf, percent,
+  pointAt, poseLeft, poseMarks, progress, roundLabel, roundLimit,
   screenFor, shotMarks, shotStats, whatHappened,
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
@@ -795,11 +796,12 @@ function renderSniper() {
 // ---- 4b) JUST DANCE: เป้าซ้อนบนภาพสด (Pi กลับซ้าย-ขวาให้แล้ว) + HUD
 const PIXEL_HAND = ["...x.x...", ".x.x.x.x.", ".x.x.x.x.", ".xxxxxxx.", "xxxxxxxx.", "xxxxxxxx.", ".xxxxxxx.", "..xxxxx..", "..xxxxx.."];
 const PIXEL_FOOT = ["xx.x.x.", "xx.....", ".......", ".xxxxx.", "xxxxxxx", "xxxxxxx", ".xxxxx.", ".xxxx..", ".xxxx..", "..xxx.."];
+const PIXEL_WAIST = ["xxxxxxxxx", "xxxxxxxxx", "xxxx.xxxx", "xxx...xxx", "xxx...xxx", "xxx...xxx", "xxx...xxx"];
 const iconCache = {};
 /** ไอคอนมือ / เท้าแบบ pixel (สีตาม currentColor) มือซ้ายกับขวากลับด้านกัน */
 function partIcon(part) {
   if (iconCache[part]) return iconCache[part];
-  const rows = part.endsWith("h") ? PIXEL_HAND : PIXEL_FOOT;
+  const rows = part === "w" ? PIXEL_WAIST : part.endsWith("h") ? PIXEL_HAND : PIXEL_FOOT;
   const flip = part === "rh" || part === "lf";
   const w = rows[0].length, h = rows.length;
   let rects = "";
@@ -818,28 +820,71 @@ function shownImage(holder) {
   return { left: (W - width) / 2, top: (H - height) / 2, width, height };
 }
 
+/** เป้าแตะ: วงสีตามข้าง + วง approach ที่หดเข้ามาตามเวลาที่เหลือของท่า (แบบ osu!) */
+function targetHtml(t, rect, cls, approach) {
+  const d = Math.max(70, Math.round(t.r * 2 * rect.width));
+  const x = Math.round(rect.left + t.x * rect.width), y = Math.round(rect.top + t.y * rect.height);
+  const label = cls === "hit" ? "HIT!" : cls === "miss" ? "MISS" : DANCE_PART_LABEL[t.part];
+  return `<div class="dt ${t.part[0]} ${cls}" style="left:${x}px;top:${y}px;--d:${d}px;--a:${approach.toFixed(3)}"><div class="ring"></div>
+    <div class="disc">${partIcon(t.part)}</div><span class="tag">${label}</span></div>`;
+}
+
+const SIDE_COLOR = { l: "var(--cyan)", r: "var(--pink)", w: "var(--yellow)" };
+/** slider (ท่าลาก) แบบ osu!: รางสีเข้มขอบขาว, วงเริ่ม + approach circle, ลูกบอลวิ่งตามเส้น + วงตาม (เขียว = ตามทัน) */
+function sliderHtml(drag, rect, state, msg, judged, now) {
+  const px = drag.pts.map((p) => ({ x: rect.left + p.x * rect.width, y: rect.top + p.y * rect.height }));
+  const r = Math.max(30, drag.r * rect.width);
+  const color = SIDE_COLOR[drag.part[0]] ?? "var(--cyan)";
+  const prog = dragProgress(state, app.stateAt ?? now, now);
+  const ball = pointAt(px, prog);
+  const d = px.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  const end = px[px.length - 1];
+  const lead = num(state.drag_lead_s) ? state.drag_lead_s : 0.8;
+  const leadLeft = prog < 0 ? Math.min(1, (-prog * (num(state.drag_slide_s) ? state.drag_slide_s : 2)) / lead) : 0;
+  const followed = num(msg?.follow) ? msg.follow : num(state.follow) ? state.follow : 0;
+  const result = judged?.result;
+  const followColor = result ? (result === "miss" ? "var(--red)" : "var(--green)") : prog < 0 ? "rgba(244,241,232,.5)"
+    : msg?.on ? "var(--green)" : "var(--red)";
+  const svg = `<svg class="dn-slider" width="100%" height="100%">
+    <path d="${d}" fill="none" stroke="#f4f1e8" stroke-width="${(2 * r + 10).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>
+    <path d="${d}" fill="none" stroke="#1c0f1e" stroke-width="${(2 * r).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity=".88"/>
+    <circle cx="${end.x}" cy="${end.y}" r="${r * 0.9}" fill="none" stroke="#f4f1e8" stroke-width="3" opacity=".7"/>
+    ${prog < 0 ? `<circle cx="${px[0].x}" cy="${px[0].y}" r="${(r * (1 + 1.6 * leadLeft)).toFixed(1)}" fill="none" stroke="${color}" stroke-width="5"/>` : ""}
+    ${prog >= 0 ? `<circle cx="${ball.x}" cy="${ball.y}" r="${(r * 0.8).toFixed(1)}" fill="${color}" stroke="#05060f" stroke-width="3"/>
+      <circle cx="${ball.x}" cy="${ball.y}" r="${(r * 1.3).toFixed(1)}" fill="none" stroke="${followColor}" stroke-width="5"/>` : ""}
+  </svg>`;
+  // วงเริ่ม (ไอคอน + ป้ายว่าใช้อะไรลาก) โชว์จนลูกบอลออกวิ่ง, % ที่ตามทันอยู่ข้างลูกบอล
+  const start = prog < 0 ? `<div class="dt ${drag.part[0]} start" style="left:${px[0].x}px;top:${px[0].y}px;--d:${Math.round(2 * r)}px">
+      <div class="disc">${partIcon(drag.part)}</div><span class="tag">${DANCE_PART_LABEL[drag.part]}</span></div>` : "";
+  const pct = prog >= 0 ? `<span class="dn-follow" style="left:${ball.x + r * 1.35 + 8}px;top:${ball.y}px;color:${followColor}">${Math.round(followed * 100)}%</span>` : "";
+  return svg + start + pct;
+}
+
 function renderDanceTargets(state, now) {
   const box = $("#dn-targets");
   const holder = $("#v-dance [data-stream]");
   const msg = app.latest[T.dance];
   const fresh = msg && msg.round_id === state.round_id && msg.pose_n === state.pose_n && now - (app.danceAt ?? 0) < DANCE_STALE_MS;
   const targets = state.state === "DANCE" && fresh ? parseTargets(msg.targets) : [];
+  const drag = state.state === "DANCE" && fresh ? parseDragTargets(msg.drag) : null;
   const touched = new Set([...partsOf(state.touched), ...(fresh ? partsOf(msg.touched) : [])]);
-  const missed = state.phase === "gap" && app.judge?.n === state.pose_n && app.judge.result === "miss";
+  const judged = state.phase === "gap" && app.judge?.n === state.pose_n ? app.judge : null;
+  const missed = judged?.result === "miss";
   const rect = shownImage(holder);
-  const html = targets.map((t) => {
-    const cls = touched.has(t.part) ? "hit" : missed ? "miss" : "";
-    const d = Math.max(70, Math.round(t.r * 2 * rect.width));
-    const x = Math.round(rect.left + t.x * rect.width), y = Math.round(rect.top + t.y * rect.height);
-    return `<div class="dt ${t.part[0]} ${cls}" style="left:${x}px;top:${y}px;--d:${d}px"><div class="ring"></div>
-      <div class="disc">${partIcon(t.part)}</div><span class="tag">${cls === "hit" ? "HIT!" : cls === "miss" ? "MISS" : DANCE_PART_LABEL[t.part]}</span></div>`;
-  }).join("");
+  const poseS = num(state.pose_s) ? state.pose_s : DANCE_POSE_S;
+  const approach = 1 + 1.2 * Math.min(1, poseLeft(state, app.stateAt ?? now, now) / poseS);
+  const html = (drag ? sliderHtml(drag, rect, state, msg, judged, now) : "")
+    + targets.map((t) => targetHtml(t, rect, touched.has(t.part) ? "hit" : missed ? "miss" : "", approach)).join("");
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
 
 function miniCard(text, label) {
   const dots = miniPose(text).map((d) => `<i class="${d.part[0]} ${d.part.endsWith("f") ? "f" : ""}" style="left:${d.x}px;top:${d.y}px"></i>`).join("");
-  return `<div class="dn-mini"><div class="card"><span class="head"></span><span class="body"></span>${dots}</div><span class="label">${esc(label)}</span></div>`;
+  const drag = miniDrag(text);
+  const path = drag ? `<svg width="108" height="72"><polyline points="${drag.pts.map((p) => `${p.x},${p.y}`).join(" ")}" fill="none"
+      stroke="${SIDE_COLOR[drag.part[0]]}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${drag.pts[0].x}" cy="${drag.pts[0].y}" r="6" fill="#f4f1e8"/></svg>` : "";
+  return `<div class="dn-mini"><div class="card"><span class="head"></span><span class="body"></span>${path}${dots}</div><span class="label">${esc(label)}${drag ? " · SLIDE" : ""}</span></div>`;
 }
 
 const JUDGE_TEXT = { perfect: ["green", "PERFECT!"], good: ["cyan", "GOOD!"], miss: ["red", "MISS"] };
@@ -873,7 +918,19 @@ function renderDance() {
     const [c, word] = JUDGE_TEXT[judged.result] ?? ["grey", "…"];
     cls = c;
     title = judged.points ? `${word}  +${judged.points}` : word;
-    text = judged.result === "miss" ? `${touched.length} / ${wanted.length} touched · combo lost` : `combo ×${state.combo ?? 0} · next pose coming`;
+    const followed = state.pose_kind === "drag" && num(state.follow) ? ` · ${Math.round(state.follow * 100)}% followed` : "";
+    text = judged.result === "miss"
+      ? (state.pose_kind === "drag" ? `slider${followed} · combo lost` : `${touched.length} / ${wanted.length} touched · combo lost`)
+      : `combo ×${state.combo ?? 0}${followed} · next pose coming`;
+  } else if (state.state === "DANCE" && state.pose_kind === "drag") {
+    const drag = parseDragPose(state.pose);
+    const what = drag ? DANCE_PART_LABEL[drag.part] : "HAND";
+    const prog = dragProgress(state, app.stateAt ?? now, now);
+    const msg = app.latest[T.dance];
+    const followed = msg?.pose_n === n && num(msg.follow) ? msg.follow : 0;
+    left = poseLeft(state, app.stateAt ?? now, now);
+    title = prog < 0 ? `${what} ON THE CIRCLE!` : `FOLLOW WITH ${what}!`;
+    text = prog < 0 ? "the ball starts in a moment" : `${Math.round(followed * 100)}% on the ball · keep going`;
   } else if (state.state === "DANCE") {
     left = poseLeft(state, app.stateAt ?? now, now);
     title = wanted.length ? `TOUCH ALL ${wanted.length}!` : "DANCE!";
@@ -882,7 +939,8 @@ function renderDance() {
   alert.className = `hud hud-alert dn-alert ${cls}`;
   $("#dn-alert-title").textContent = title;
   $("#dn-alert-text").textContent = text;
-  segbar($("#dn-posebar"), 20, judged ? 20 : Math.ceil((left / poseS) * 20));
+  const windowS = num(state.pose_window_s) ? state.pose_window_s : poseS;
+  segbar($("#dn-posebar"), 20, judged ? 20 : Math.ceil((left / windowS) * 20));
   const flash = $("#dn-flash");
   const flashOn = !!judged && now - judged.at < 900 && judged.result !== "good";
   flash.classList.toggle("on", flashOn);
@@ -1558,7 +1616,8 @@ function poseRowsHtml(d) {
   const poses = poseMarks(d).poses;
   if (!poses.length) return '<div class="empty">No poses recorded</div>';
   return poses.map((p) => {
-    const detail = p.result === "miss" ? `${p.touched ?? 0} / ${p.targets ?? "?"} touched` : `all ${p.targets ?? ""} touched in ${num(p.time_s) ? p.time_s.toFixed(1) : "?"} s`;
+    const detail = p.kind === "drag" ? `slider · ${DANCE_PART_LABEL[p.part] ?? "hand"} · ${num(p.follow) ? Math.round(p.follow * 100) : 0}% on the ball`
+      : p.result === "miss" ? `${p.touched ?? 0} / ${p.targets ?? "?"} touched` : `all ${p.targets ?? ""} touched in ${num(p.time_s) ? p.time_s.toFixed(1) : "?"} s`;
     return `<button class="shot-row ${p.result}" data-shot="${p.t0}"><span class="n">#${p.n}</span>
       <span class="tag">${p.result.toUpperCase()}</span><div><b>${esc(p.pose ?? "POSE")}</b><span class="sub">${esc(detail)} · +${p.points}</span></div>
       <span class="t">${p.t0.toFixed(1)} s</span></button>`;

@@ -126,8 +126,9 @@ def clean_shot_log(value):
 
 def clean_pose_log(value):
     """ผลแต่ละท่าจาก game engine → ข้อความ JSON ที่เก็บได้ หรือ None ถ้ารูปแบบผิด
-    แต่ละท่า: t = วินาทีจากเริ่มเล่นตอนตัดสิน, result = perfect / good / miss, touched / targets = เป้าที่แตะได้ / ทั้งหมด,
-    time_s = ใช้เวลาแตะครบ (miss = ไม่มี), points = คะแนนที่ได้"""
+    แต่ละท่า: t = วินาทีจากเริ่มเล่นตอนตัดสิน, result = perfect / good / miss, kind = touch (แตะเป้า) / drag (ลากตาม slider),
+    touched / targets = เป้าที่แตะได้ / ทั้งหมด, time_s = ใช้เวลาแตะครบ (miss = ไม่มี),
+    part + follow = ท่าลาก: ส่วนที่ใช้ลากและสัดส่วนที่อยู่บนลูกบอล (0-1), points = คะแนนที่ได้"""
     if not isinstance(value, list) or len(value) > POSE_LOG_MAX:
         return None
     poses = []
@@ -139,7 +140,11 @@ def clean_pose_log(value):
             return None
         touched, targets = _typed(pose.get("touched"), float), _typed(pose.get("targets"), float)
         took, points = _typed(pose.get("time_s"), float), _typed(pose.get("points"), float)
+        follow = _typed(pose.get("follow"), float)
         poses.append({"n": i, "t": round(float(t), 2), "pose": _typed(pose.get("pose"), str), "result": result,
+                      "kind": "drag" if pose.get("kind") == "drag" else "touch",
+                      "part": _typed(pose.get("part"), str),
+                      "follow": round(min(1.0, max(0.0, float(follow))), 2) if follow is not None else None,
                       "touched": int(touched) if touched is not None and touched >= 0 else None,
                       "targets": int(targets) if targets is not None and targets > 0 else None,
                       "time_s": round(float(took), 2) if took is not None and took >= 0 else None,

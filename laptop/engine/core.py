@@ -57,29 +57,45 @@ EPS = 1e-3  # กันเวลาทศนิยมคลาดนิดเด
 # ---------- JUST DANCE ----------
 # เป้าของแต่ละท่า: (ส่วนของร่างกาย, dx, dy) วัดจากกึ่งกลางไหล่ หน่วย = ความยาวลำตัว (ไหล่ → สะโพก)
 # dx บวก = ขวาของจอที่กลับซ้าย-ขวาแล้ว (= ขวาของผู้เล่น), dy บวก = ลงล่าง · สะโพกอยู่ราว dy 1.0 เท้าอยู่ราว dy 2.6
-# lh / rh = มือซ้าย / ขวา (ข้อมือ), lf / rf = เท้าซ้าย / ขวา (ข้อเท้า)
-DANCE_PARTS = ("lh", "rh", "lf", "rf")
+# lh / rh = มือซ้าย / ขวา (ข้อมือ), lf / rf = เท้าซ้าย / ขวา (ข้อเท้า), w = เอว (กึ่งกลางสะโพก ปกติอยู่ที่ 0, 1.0)
+# ท่าแบบลาก (slider แบบ osu!): (ส่วนของร่างกาย, เส้นทาง) วงเริ่มโผล่ก่อน dance_drag_lead_s แล้วลูกบอลวิ่งตามเส้นใน
+# dance_drag_slide_s ผู้เล่นต้องเอามือ / เอวตามลูกบอลไป คะแนนตามสัดส่วนเวลาที่อยู่บนลูกบอล (follow)
+DANCE_PARTS = ("lh", "rh", "lf", "rf", "w")
 DANCE_POSES = (
-    ("HANDS UP", (("lh", -0.75, -1.0), ("rh", 0.75, -1.0))),
-    ("T-POSE", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0))),
-    ("DISCO R", (("rh", 0.8, -1.0), ("lh", -0.6, 0.9))),
-    ("DISCO L", (("lh", -0.8, -1.0), ("rh", 0.6, 0.9))),
-    ("STEP R", (("rf", 1.0, 2.5), ("rh", 1.3, 0.0))),
-    ("STEP L", (("lf", -1.0, 2.5), ("lh", -1.3, 0.0))),
-    ("STAR L", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("lf", -0.9, 2.5))),
-    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.9, 2.5))),
-    ("KNEE R", (("rf", 0.3, 1.9), ("lh", -0.9, -0.6))),
-    ("KNEE L", (("lf", -0.3, 1.9), ("rh", 0.9, -0.6))),
-    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.9, 2.5), ("rf", 0.9, 2.5))),
-    ("LOW", (("lh", -0.7, 1.3), ("rh", 0.7, 1.3))),
+    ("HANDS UP", (("lh", -0.75, -1.0), ("rh", 0.75, -1.0)), None),
+    ("T-POSE", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0)), None),
+    ("DISCO R", (("rh", 0.8, -1.0), ("lh", -0.6, 0.9)), None),
+    ("DISCO L", (("lh", -0.8, -1.0), ("rh", 0.6, 0.9)), None),
+    ("STEP R", (("rf", 1.0, 2.5), ("rh", 1.3, 0.0)), None),
+    ("STEP L", (("lf", -1.0, 2.5), ("lh", -1.3, 0.0)), None),
+    ("STAR L", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("lf", -0.9, 2.5)), None),
+    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.9, 2.5)), None),
+    ("KNEE R", (("rf", 0.3, 1.9), ("lh", -0.9, -0.6)), None),
+    ("KNEE L", (("lf", -0.3, 1.9), ("rh", 0.9, -0.6)), None),
+    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.9, 2.5), ("rf", 0.9, 2.5)), None),
+    ("LOW", (("lh", -0.7, 1.3), ("rh", 0.7, 1.3)), None),
+    ("LEAN L", (("w", -0.45, 1.0), ("rh", 0.9, -0.8)), None),
+    ("LEAN R", (("w", 0.45, 1.0), ("lh", -0.9, -0.8)), None),
+    ("SQUAT", (("w", 0.0, 1.45), ("lh", -0.7, 0.8), ("rh", 0.7, 0.8)), None),
+    ("SWIPE R", (), ("rh", ((1.2, -0.9), (1.35, -0.3), (1.3, 0.3), (1.0, 0.8)))),
+    ("SWIPE L", (), ("lh", ((-1.2, -0.9), (-1.35, -0.3), (-1.3, 0.3), (-1.0, 0.8)))),
+    ("RAINBOW R", (), ("rh", ((-0.3, -1.0), (0.1, -1.15), (0.6, -1.05), (1.05, -0.65), (1.3, 0.05)))),
+    ("RAINBOW L", (), ("lh", ((0.3, -1.0), (-0.1, -1.15), (-0.6, -1.05), (-1.05, -0.65), (-1.3, 0.05)))),
+    ("HIP SWAY", (), ("w", ((-0.4, 1.0), (-0.15, 1.05), (0.15, 1.05), (0.4, 1.0)))),
+    ("HIP DIP", (), ("w", ((0.35, 1.0), (0.15, 1.35), (-0.15, 1.35), (-0.35, 1.0)))),
 )
 DANCE_POINTS = {"perfect": 300, "good": 100}
 DANCE_PARTIAL = 25  # MISS: ได้คะแนนปลอบใจต่อเป้าที่แตะแล้ว
 
 
-def pose_text(targets):
-    """เป้าของท่า → ข้อความ "lh:-0.75:-1.00,rh:0.75:-1.00" (contract ใช้ JSON ชั้นเดียว)"""
-    return ",".join(f"{part}:{dx:.2f}:{dy:.2f}" for part, dx, dy in targets)
+def pose_text(targets, drag=None):
+    """เป้าของท่า → ข้อความ (contract ใช้ JSON ชั้นเดียว): แตะ = "lh:-0.75:-1.00", ลาก = "rh=1.20:-0.90;1.35:-0.30;..."
+    คั่นแต่ละรายการด้วย , เช่น "lh:-0.75:-1.00,rh:0.75:-1.00" """
+    items = [f"{part}:{dx:.2f}:{dy:.2f}" for part, dx, dy in targets]
+    if drag:
+        part, path = drag
+        items.append(f"{part}=" + ";".join(f"{dx:.2f}:{dy:.2f}" for dx, dy in path))
+    return ",".join(items)
 
 
 def dance_grade(score, poses):
@@ -127,6 +143,12 @@ class Config:
     dance_pose_s: float = 3.0        # dance: เวลาแตะเป้าให้ครบต่อท่า
     dance_gap_s: float = 0.8         # dance: พักโชว์ผล (PERFECT / GOOD / MISS) ก่อนท่าถัดไป
     dance_perfect: float = 0.5       # dance: ครบภายในสัดส่วนนี้ของ dance_pose_s = PERFECT
+    dance_drag_lead_s: float = 0.8   # dance ท่าลาก: วงเริ่มโผล่ (approach circle หด) ก่อนลูกบอลออกวิ่ง
+    dance_drag_slide_s: float = 2.0  # dance ท่าลาก: ลูกบอลวิ่งจากต้นถึงปลายเส้นในเวลานี้
+    dance_drag_grace_s: float = 0.4  # dance ท่าลาก: รอผลจาก Pi หลังลูกบอลถึงปลายเส้น
+    dance_follow_perfect: float = 0.8  # อยู่บนลูกบอล >= 80% ของทาง = PERFECT
+    dance_follow_good: float = 0.5     # >= 50% = GOOD, น้อยกว่า = MISS
+    dance_drag_every: int = 3        # ท่าลากโผล่ราว 1 ใน 3 ท่า (0 = ไม่มีท่าลาก)
 
 
 def _number(value):
@@ -182,6 +204,7 @@ class Engine:
         self.pose_phase = None  # "pose" = กำลังแตะ, "gap" = โชว์ผล
         self.pose_t0 = self.pose_end = None
         self.pose_touched = {}  # ส่วนที่แตะแล้ว → วินาทีจากเริ่มท่า
+        self.drag_follow = 0.0  # ท่าลาก: สัดส่วนทางที่อยู่บนลูกบอล (จาก Pi)
         self.score = self.combo = self.max_combo = 0
         self.judged = {"perfect": 0, "good": 0, "miss": 0}
         self.pose_log = []      # [{"n", "t", "pose", "result", "touched", "targets", "time_s", "points"}] ใช้วาด replay
@@ -345,18 +368,34 @@ class Engine:
 
     def _dance_begin(self, now):
         count = max(1, int(self.c.dance_poses))
+        drags = [i for i, pose in enumerate(DANCE_POSES) if pose[2]]
+        touches = [i for i, pose in enumerate(DANCE_POSES) if not pose[2]]
+        every = max(0, int(self.c.dance_drag_every))
         order = [0]  # ท่าแรกง่าย ๆ: ยกมือสองข้าง
         while len(order) < count:
-            options = [i for i in range(len(DANCE_POSES)) if i != order[-1]]
+            # ท่าลากราว 1 ใน dance_drag_every ท่า (สุ่มตำแหน่ง แต่ไม่ติดกัน) ที่เหลือเป็นท่าแตะ
+            drag = every and drags and not DANCE_POSES[order[-1]][2] and self.rng.random() < 1 / every
+            pool = drags if drag else touches
+            options = [i for i in pool if i != order[-1]] or pool
             order.append(self.rng.choice(options))
         self.dance_order = order
         self._next_pose(now)
 
+    def _is_drag(self, pose=None):
+        pose = pose or self._pose()
+        return bool(pose and pose[2])
+
+    def _pose_window(self, pose=None):
+        if self._is_drag(pose):
+            return self.c.dance_drag_lead_s + self.c.dance_drag_slide_s + self.c.dance_drag_grace_s
+        return self.c.dance_pose_s
+
     def _next_pose(self, now):
         self.pose_n += 1
         self.pose_phase = "pose"
-        self.pose_t0, self.pose_end = now, now + self.c.dance_pose_s
+        self.pose_t0, self.pose_end = now, now + self._pose_window()
         self.pose_touched = {}
+        self.drag_follow = 0.0
         self._send_state()
 
     def _on_dance_touch(self, payload, now):
@@ -365,6 +404,13 @@ class Engine:
         if payload.get("pose_n") is not None and payload.get("pose_n") != self.pose_n:
             return  # ข้อความของท่าก่อนหน้าที่มาถึงช้า
         pose = self._pose()
+        if pose[2]:  # ท่าลาก: Pi บอกสัดส่วนที่ตามลูกบอลทัน และบอกเมื่อลูกบอลถึงปลายเส้น
+            follow = payload.get("follow")
+            if _number(follow):
+                self.drag_follow = max(0.0, min(1.0, float(follow)))
+            if payload.get("drag_done"):
+                self._judge_pose(now, complete=None)
+            return
         wanted = {part for part, _, _ in pose[1]}
         touched = {p.strip() for p in str(payload.get("touched") or "").split(",") if p.strip()}
         new = (touched & wanted) - set(self.pose_touched)
@@ -378,8 +424,11 @@ class Engine:
             self._send_state()  # หน้าเว็บเปลี่ยนเป้าที่แตะแล้วเป็นสีเขียวทันที
 
     def _judge_pose(self, now, complete):
+        """complete = True (แตะครบ) / False (หมดเวลา) / None (ท่าลาก: ตัดสินจาก drag_follow)"""
         pose = self._pose()
         took = now - self.pose_t0
+        if complete is None:
+            return self._judge_drag(now, pose)
         if complete:
             result = "perfect" if took <= self.c.dance_pose_s * self.c.dance_perfect + EPS else "good"
             self.combo += 1
@@ -393,9 +442,35 @@ class Engine:
         self.judged[result] += 1
         self.last_judgement, self.last_points = result, points
         t = round(now - self.play_t0, 1) if self.play_t0 is not None else 0.0
-        self.pose_log.append({"n": self.pose_n, "t": t, "pose": pose[0], "result": result,
+        self.pose_log.append({"n": self.pose_n, "t": t, "pose": pose[0], "result": result, "kind": "touch",
                               "touched": len(self.pose_touched), "targets": len(pose[1]),
                               "time_s": round(took, 2) if complete else None, "points": points})
+        self.pose_phase = "gap"
+        self.pose_end = now + self.c.dance_gap_s
+        self._send_state()
+
+    def _judge_drag(self, now, pose):
+        follow = self.drag_follow
+        if follow >= self.c.dance_follow_perfect - EPS:
+            result = "perfect"
+        elif follow >= self.c.dance_follow_good - EPS:
+            result = "good"
+        else:
+            result = "miss"
+        if result == "miss":
+            self.combo = 0
+            points = round(DANCE_PARTIAL * 2 * follow)
+        else:
+            self.combo += 1
+            self.max_combo = max(self.max_combo, self.combo)
+            points = round(DANCE_POINTS[result] * (1 + min(self.combo - 1, 10) / 10))
+        self.score += points
+        self.judged[result] += 1
+        self.last_judgement, self.last_points = result, points
+        t = round(now - self.play_t0, 1) if self.play_t0 is not None else 0.0
+        self.pose_log.append({"n": self.pose_n, "t": t, "pose": pose[0], "result": result, "kind": "drag",
+                              "part": pose[2][0], "follow": round(follow, 2), "touched": None, "targets": None,
+                              "time_s": None, "points": points})
         self.pose_phase = "gap"
         self.pose_end = now + self.c.dance_gap_s
         self._send_state()
@@ -405,7 +480,7 @@ class Engine:
         if self.pose_end is None or now < self.pose_end - EPS:
             return False
         if self.pose_phase == "pose":
-            self._judge_pose(now, complete=False)
+            self._judge_pose(now, complete=None if self._is_drag() else False)
             return False
         if self.pose_n >= len(self.dance_order):
             self._end("WIN", "complete")
@@ -414,6 +489,9 @@ class Engine:
         return False
 
     def _dance_limit(self):
+        """เวลาทั้งรอบ: ตามท่าที่สุ่มได้ (ท่าลากยาวกว่าท่าแตะนิดหน่อย) ก่อนเริ่มเล่นประมาณจากท่าแตะ"""
+        if self.dance_order:
+            return round(sum(self._pose_window(DANCE_POSES[i]) + self.c.dance_gap_s for i in self.dance_order), 1)
         return max(1, int(self.c.dance_poses)) * (self.c.dance_pose_s + self.c.dance_gap_s)
 
     # ---------- เช็ก sensor ----------
@@ -669,12 +747,16 @@ class Engine:
         pose = self._pose() if self.state == "DANCE" else None
         if pose:
             wanted = [part for part, _, _ in pose[1]]
-            body.update(pose_n=self.pose_n, pose_name=pose[0], pose=pose_text(pose[1]), phase=self.pose_phase,
+            body.update(pose_n=self.pose_n, pose_name=pose[0], pose=pose_text(pose[1], pose[2]), phase=self.pose_phase,
+                        pose_kind="drag" if pose[2] else "touch", pose_window_s=round(self._pose_window(pose), 2),
                         pose_left_s=round(max(0.0, self.pose_end - now), 2) if self.pose_end else 0.0,
                         touched=",".join(p for p in wanted if p in self.pose_touched))
+            if pose[2]:
+                body.update(drag_lead_s=self.c.dance_drag_lead_s, drag_slide_s=self.c.dance_drag_slide_s,
+                            follow=round(self.drag_follow, 2))
             for k in (1, 2):  # ท่าถัดไปสองท่า (หน้าเว็บโชว์ NEXT)
                 nxt = self._pose(self.pose_n + k)
-                body[f"next{k}"] = pose_text(nxt[1]) if nxt else ""
+                body[f"next{k}"] = pose_text(nxt[1], nxt[2]) if nxt else ""
         if self.last_judgement:
             body.update(last_judgement=self.last_judgement, last_points=self.last_points,
                         last_pose_n=self.pose_log[-1]["n"] if self.pose_log else None)

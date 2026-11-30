@@ -30,6 +30,8 @@ pi_client.py: งานฝั่ง Pi (gateway) สำหรับโหมด 
                                 (engine --auto-fire = โดนเองเมื่อ lock ครบ) โดนแล้วต้องหลุดก่อนถึงโดนนัดถัดไป
     rlgl/dance/touch     QoS 0  โหมด JUST DANCE (state DANCE) ~10 ครั้ง/วินาที และทันทีที่แตะเป้าใหม่: pose_n, touched ("lh,rf" = เป้าที่แตะแล้ว),
                                 targets ("lh:x:y:r,..." ตำแหน่งเป้าบนภาพที่กลับซ้าย-ขวาแล้ว 0-1, r = รัศมีเทียบความกว้างภาพ), player_seen
+                                ท่าลาก (slider): drag ("rh;r;x:y;x:y;..." เส้นทางบนภาพที่กลับแล้ว), follow (0-1 สัดส่วนที่อยู่บนลูกบอล),
+                                on (1 = อยู่บนลูกบอลตอนนี้), drag_done (1 = ลูกบอลถึงปลายเส้น → engine ตัดสินท่านี้ทันที)
                                 ภาพทั้งรอบ dance กลับซ้าย-ขวาเหมือนกระจก (หน้าเว็บไม่ต้องกลับอีก) คลิปวาดเป้า + ผลแต่ละท่าลงภาพ
     rlgl/status/<device_id>  QoS 1 retain  status = online / offline (offline ส่งโดย broker อัตโนมัติถ้าหลุด = LWT)
 รับ:
@@ -456,25 +458,29 @@ class SniperAim:
 
 
 class DanceTargets:
-    """โหมด JUST DANCE: วางเป้าของท่าบนภาพตามตัวผู้เล่น แล้วดูว่าข้อมือ / ข้อเท้าแตะเป้าไหนแล้ว (game engine เป็นคนให้คะแนน)
+    """โหมด JUST DANCE: วางเป้าของท่าบนภาพตามตัวผู้เล่น แล้วดูว่าข้อมือ / ข้อเท้า / เอวแตะเป้าไหนแล้ว (game engine เป็นคนให้คะแนน)
     engine ส่งท่ามาใน rlgl/game/state: pose_n, pose = "lh:dx:dy,rh:dx:dy" (หน่วย = ความยาวลำตัว วัดจากกึ่งกลางไหล่,
     dx บวก = ขวาของผู้เล่น, dy บวก = ลงล่าง) Pi วางเป้าตามตำแหน่งและขนาดตัวตอนเริ่มท่า เป้าไม่เลื่อนตามตัวระหว่างท่า
-    แตะ = ข้อมือ (มือ) หรือข้อเท้า (เท้า) ที่โมเดลมั่นใจ >= min_conf เข้าไปในวงเป้า (รัศมี radius × ความยาวลำตัว) แตะแล้วนับค้าง
+    แตะ = ข้อมือ (มือ), ข้อเท้า (เท้า) หรือกึ่งกลางสะโพก (เอว) ที่โมเดลมั่นใจ >= min_conf เข้าไปในวงเป้า แตะแล้วนับค้าง
+    ท่าลาก (slider แบบ osu!) = "rh=dx:dy;dx:dy;..." วงเริ่มโผล่ drag_lead_s แล้วลูกบอลวิ่งตามเส้นใน drag_slide_s
+    ทุกเฟรมระหว่างลูกบอลวิ่ง: ส่วนของร่างกายอยู่ในวงตาม (follow) ไหม → follow = สัดส่วนเฟรมที่อยู่บนลูกบอล
     ภาพของรอบ dance กลับซ้าย-ขวาเหมือนกระจก (ภาพสดและคลิป) ตำแหน่งเป้าที่ส่งออกเป็นพิกัดบนภาพที่กลับแล้ว (0-1)"""
     JOINT = {"lh": "l_wrist", "rh": "r_wrist", "lf": "l_ankle", "rf": "r_ankle"}
-    SIDE = {"l": (255, 209, 71), "r": (138, 92, 255)}   # BGR: ฟ้า = ซ้าย, ชมพู = ขวา
-    TOUCHED = (107, 227, 59)                            # BGR: เขียว = แตะแล้ว
+    SIDE = {"l": (255, 209, 71), "r": (138, 92, 255), "w": (60, 201, 255)}   # BGR: ฟ้า = ซ้าย, ชมพู = ขวา, เหลือง = เอว
+    TOUCHED = (107, 227, 59)                            # BGR: เขียว = แตะแล้ว / อยู่บนลูกบอล
+    MISSED = (78, 59, 255)                              # BGR: แดง = หลุดลูกบอล
     SHOULDERS = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder")]
     HIPS = [JOINTS.index(n) for n in ("l_hip", "r_hip")]
 
-    def __init__(self, radius=0.35, min_radius_px=22.0, min_conf=0.4, rate_hz=10.0):
+    def __init__(self, radius=0.35, min_radius_px=22.0, min_conf=0.4, rate_hz=10.0, follow=1.3):
         self.radius, self.min_radius_px, self.min_conf = radius, min_radius_px, min_conf
+        self.follow_scale = follow  # วงตามลูกบอล = รัศมีเป้า × ค่านี้
         self.period = 1.0 / rate_hz
         self.anchor = None  # (x, y, ความยาวลำตัว) ล่าสุดที่เห็น ใช้ตอนเริ่มท่าแล้วมองไม่เห็นตัว
         self.reset()
 
     def reset(self):
-        self.pose_n, self.targets, self.touched = None, [], []
+        self.pose_n, self.targets, self.touched, self.drag = None, [], [], None
         self.info, self.judgement = "", ""
         self.next_pub, self.last = 0.0, None
 
@@ -496,26 +502,65 @@ class DanceTargets:
             return None
         return (float(ax), float(ay), scale) if scale > 8 else None
 
-    def set_pose(self, pose_n, text, cur, shape):
+    def joint_xy(self, part, cur):
+        """ตำแหน่งของส่วนที่ใช้แตะ (ภาพดิบ) หรือ None ถ้ามองไม่ชัด · เอว = กึ่งกลางสะโพกสองข้าง"""
+        if cur is None:
+            return None
+        xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
+        if part == "w":
+            hp = [j for j in self.HIPS if conf[j] >= self.min_conf]
+            return xy[hp].mean(axis=0) if hp else None
+        j = JOINTS.index(self.JOINT[part])
+        return xy[j] if conf[j] >= self.min_conf else None
+
+    def set_pose(self, pose_n, text, cur, shape, now=0.0, lead=0.8, slide=2.0):
         """เริ่มท่าใหม่: แปลงเป้าเป็นตำแหน่งบนภาพ (ภาพดิบ: ขวาของผู้เล่นอยู่ซ้ายของภาพ)"""
         h, w = shape[:2]
         anchor = self.body_anchor(cur) or self.anchor or (w / 2, h * 0.3, h * 0.25)
         self.anchor = anchor
         ax, ay, scale = anchor
         r = max(self.min_radius_px, self.radius * scale)
-        self.pose_n, self.targets, self.touched = pose_n, [], []
+        place = lambda dx, dy: (min(max(ax - dx * scale, r), w - r), min(max(ay + dy * scale, r), h - r))
+        self.pose_n, self.targets, self.touched, self.drag = pose_n, [], [], None
         for item in str(text or "").split(","):
+            if "=" in item:  # ท่าลาก
+                part, _, path = item.partition("=")
+                pts = []
+                for pair in path.split(";"):
+                    try:
+                        dx, dy = (float(v) for v in pair.split(":"))
+                    except ValueError:
+                        continue
+                    pts.append(place(dx, dy))
+                if (part in self.JOINT or part == "w") and len(pts) >= 2:
+                    self.drag = {"part": part, "pts": pts, "r": r, "t0": now, "lead": float(lead or 0.8),
+                                 "slide": max(0.1, float(slide or 2.0)), "samples": 0, "hits": 0, "on": False,
+                                 "done": False, "ball": pts[0]}
+                continue
             bits = item.split(":")
-            if len(bits) != 3 or bits[0] not in self.JOINT:
+            if len(bits) != 3 or not (bits[0] in self.JOINT or bits[0] == "w"):
                 continue
             try:
-                dx, dy = float(bits[1]), float(bits[2])
+                x, y = place(float(bits[1]), float(bits[2]))
             except ValueError:
                 continue
-            x = min(max(ax - dx * scale, r), w - r)
-            y = min(max(ay + dy * scale, r), h - r)
             self.targets.append({"part": bits[0], "x": x, "y": y, "r": r})
         self.next_pub = 0.0
+
+    @staticmethod
+    def point_at(pts, p):
+        """จุดบนเส้น (หลายท่อน) ที่ระยะ p (0-1) ของความยาวทั้งเส้น"""
+        seg = [float(np.hypot(b[0] - a[0], b[1] - a[1])) for a, b in zip(pts, pts[1:])]
+        total = sum(seg)
+        if total <= 0:
+            return pts[0]
+        left = min(1.0, max(0.0, p)) * total
+        for (a, b), length in zip(zip(pts, pts[1:]), seg):
+            if left <= length and length > 0:
+                k = left / length
+                return (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k)
+            left -= length
+        return pts[-1]
 
     def update(self, t, cur, shape):
         """เรียกทุกเฟรมตอน DANCE คืนข้อความ rlgl/dance/touch ที่ควรส่งตอนนี้ หรือ None"""
@@ -525,20 +570,34 @@ class DanceTargets:
             if seen:
                 self.anchor = seen
         new = False
-        if cur is not None and self.targets:
-            xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
-            for tg in self.targets:
-                if tg["part"] in self.touched:
-                    continue
-                j = JOINTS.index(self.JOINT[tg["part"]])
-                if conf[j] >= self.min_conf and np.hypot(xy[j][0] - tg["x"], xy[j][1] - tg["y"]) <= tg["r"]:
-                    self.touched.append(tg["part"])
-                    new = True
+        for tg in self.targets:
+            if tg["part"] in self.touched:
+                continue
+            p = self.joint_xy(tg["part"], cur)
+            if p is not None and np.hypot(p[0] - tg["x"], p[1] - tg["y"]) <= tg["r"]:
+                self.touched.append(tg["part"])
+                new = True
+        d = self.drag
+        if d is not None and not d["done"]:
+            el = t - d["t0"]
+            prog = (el - d["lead"]) / d["slide"]
+            d["ball"] = self.point_at(d["pts"], prog)
+            if 0 <= prog <= 1:
+                p = self.joint_xy(d["part"], cur)
+                d["on"] = p is not None and np.hypot(p[0] - d["ball"][0], p[1] - d["ball"][1]) <= d["r"] * self.follow_scale
+                d["samples"] += 1
+                d["hits"] += int(d["on"])
+            elif prog > 1:
+                d["done"], d["on"], new = True, False, True
         if self.pose_n is None:
             return None
         msg = {"pose_n": self.pose_n, "touched": ",".join(self.touched), "player_seen": int(cur is not None),
                "targets": ",".join(f"{tg['part']}:{1 - tg['x'] / w:.3f}:{tg['y'] / h:.3f}:{tg['r'] / w:.3f}"
                                    for tg in self.targets)}
+        if d is not None:
+            msg.update(drag=f"{d['part']};{d['r'] / w:.3f};" + ";".join(f"{1 - x / w:.3f}:{y / h:.3f}" for x, y in d["pts"]),
+                       follow=round(d["hits"] / d["samples"], 2) if d["samples"] else 0.0,
+                       on=int(d["on"]), drag_done=int(d["done"]))
         self.last = msg
         if new or t >= self.next_pub:
             self.next_pub = t + self.period
@@ -554,28 +613,50 @@ class DanceTargets:
         elif msg.get("phase") == "pose":
             self.judgement = ""
 
+    def color(self, part):
+        return self.SIDE["w" if part == "w" else part[0]]
+
     def draw(self, img, mirrored=True):
-        """วาดเป้าบนภาพ (mirrored = ภาพกลับซ้าย-ขวาแล้ว): มือ = วงกลม, เท้า = สี่เหลี่ยม, แตะแล้ว = เขียวทึบ"""
+        """วาดเป้าบนภาพ (mirrored = ภาพกลับซ้าย-ขวาแล้ว): มือ / เอว = วงกลม, เท้า = สี่เหลี่ยม, แตะแล้ว = เขียวทึบ
+        ท่าลาก = รางสีเข้มขอบขาว + วงเริ่ม + ลูกบอลและวงตาม (เขียว = อยู่บนลูกบอล, แดง = หลุด)"""
         w = img.shape[1]
+        fx = (lambda x: w - x) if mirrored else (lambda x: x)
+        d = self.drag
+        if d is not None:
+            pts = np.array([[int(round(fx(x))), int(round(y))] for x, y in d["pts"]], np.int32)
+            r = int(round(d["r"]))
+            cv2.polylines(img, [pts], False, (240, 240, 240), 2 * r + 8, cv2.LINE_AA)
+            cv2.polylines(img, [pts], False, (40, 20, 30), 2 * r, cv2.LINE_AA)
+            sx, sy = pts[0]
+            cv2.circle(img, (int(sx), int(sy)), r, self.color(d["part"]), 4, cv2.LINE_AA)
+            bx, by = int(round(fx(d["ball"][0]))), int(round(d["ball"][1]))
+            cv2.circle(img, (bx, by), int(r * 0.8), self.color(d["part"]), -1, cv2.LINE_AA)
+            follow_col = self.TOUCHED if d["on"] else self.MISSED if d["samples"] else (200, 200, 200)
+            cv2.circle(img, (bx, by), int(r * self.follow_scale), follow_col, 3, cv2.LINE_AA)
+            if d["samples"]:
+                label = f"{round(100 * d['hits'] / d['samples'])}%"
+                tx = bx + int(r * self.follow_scale) + 8
+                tx = tx if tx + 70 < w else bx - int(r * self.follow_scale) - 78
+                for col, th in (((0, 0, 0), 4), (follow_col, 2)):
+                    cv2.putText(img, label, (tx, by + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.7, col, th, cv2.LINE_AA)
         for tg in self.targets:
-            x = int(round(w - tg["x"] if mirrored else tg["x"]))
+            x = int(round(fx(tg["x"])))
             y, r = int(round(tg["y"])), int(round(tg["r"]))
             done = tg["part"] in self.touched
-            color = self.TOUCHED if done else self.SIDE[tg["part"][0]]
-            hand = tg["part"].endswith("h")
+            color = self.TOUCHED if done else self.color(tg["part"])
+            round_shape = not tg["part"].endswith("f")
             overlay = img.copy()
-            if hand:
+            if round_shape:
                 cv2.circle(overlay, (x, y), r, color, -1, cv2.LINE_AA)
             else:
                 cv2.rectangle(overlay, (x - r, y - r), (x + r, y + r), color, -1)
             cv2.addWeighted(overlay, 0.85 if done else 0.3, img, 0.15 if done else 0.7, 0, dst=img)
-            if hand:
+            if round_shape:
                 cv2.circle(img, (x, y), r, color, 4, cv2.LINE_AA)
             else:
                 cv2.rectangle(img, (x - r, y - r), (x + r, y + r), color, 4)
 
     def draw_info(self, img):
-        h = img.shape[0]
         if self.info:
             put(img, self.info, 62, (255, 255, 255), 0.6)
         if self.judgement:
@@ -1151,7 +1232,8 @@ class App:
                     mode = msg["mode"]
                 if msg and msg.get("state") == "DANCE":
                     if msg.get("pose_n") and msg.get("pose_n") != dance.pose_n:
-                        dance.set_pose(msg["pose_n"], msg.get("pose"), cur, frame.shape)
+                        dance.set_pose(msg["pose_n"], msg.get("pose"), cur, frame.shape, now=time.perf_counter(),
+                                       lead=msg.get("drag_lead_s"), slide=msg.get("drag_slide_s"))
                         print(f"  pose {msg['pose_n']}/{msg.get('poses_total')}: {msg.get('pose_name')}  ({msg.get('pose')})")
                     dance.on_state(msg)
                 if msg and state == "SNIPER" and msg.get("state") in ("SNIPER", "GAME_OVER", "WIN"):
@@ -1291,7 +1373,8 @@ class App:
                     if state == "SNIPER" and aim.last:
                         fmeta.update(in_box=aim.last["in_box"], lock_s=aim.last["lock_s"], part=aim.last["part"])
                     if state == "DANCE" and dance.last:
-                        fmeta.update(pose_n=dance.last["pose_n"], touched=dance.last["touched"])
+                        fmeta.update(pose_n=dance.last["pose_n"], touched=dance.last["touched"],
+                                     follow=dance.last.get("follow"))
                     rec.add(now, rec_img, fmeta)
                     rec.poll(now)
                 with self.lock:
