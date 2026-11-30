@@ -713,3 +713,9 @@ table.history td.cause.lose { color: var(--red); }
 .board-back { margin-right: 8px; }
 .hud-tr .ops { margin: 6px 0 0; justify-content: flex-end; }
 .hud-tr .ops .hint { display: none; }
+
+/* เข่า / หัว และขนาดเป้าที่เล็กลง */
+.dt.h { --c: var(--text); }
+.dn-mini .card i.h { background: var(--text); }
+.dt .tag { font-size: 10px; padding: 4px 6px; }
+.dt .disc { border-width: 4px; }

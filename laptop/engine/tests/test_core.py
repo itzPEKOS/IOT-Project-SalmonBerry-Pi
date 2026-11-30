@@ -981,20 +981,61 @@ def test_the_joystick_does_nothing_while_dancing_and_abort_works():
     assert engine.command("abort")[0] and engine.state == "IDLE"
 
 
+def reasonable(name, part, dx, dy):
+    """ตำแหน่งที่ร่างกายทำได้จริง: เท้าต่ำกว่าสะโพก, เข่าระดับเข่า, หัวระดับหัว, มือไม่เกินระยะเอื้อมจากไหล่ข้างนั้น"""
+    import math
+    if part in ("lf", "rf"):
+        assert dy >= 2.0, (name, part, dy)
+    elif part in ("lk", "rk"):
+        assert 1.2 <= dy <= 1.9, (name, part, dy)
+    elif part == "hd":
+        assert -0.7 <= dy <= -0.2 and abs(dx) <= 0.5, (name, part, dx, dy)
+    elif part == "w":
+        assert 0.9 <= dy <= 1.5 and abs(dx) <= 0.5, (name, part, dx, dy)
+    else:
+        shoulder = -0.35 if part == "lh" else 0.35
+        bending = 1.2 <= dy <= 1.8 and abs(dx) <= 0.5  # ก้มแตะเข่าได้
+        assert math.hypot(dx - shoulder, dy) <= 1.25 or bending, (name, part, dx, dy)
+    assert abs(dx) <= 1.4, (name, part, dx)
+
+
 def test_dance_grade_and_pose_library_are_reachable():
     assert dance_grade(0, 16) == "D" and dance_grade(300 * 16, 16) == "A" and dance_grade(6000, 16) == "S"
+    names = [p[0] for p in DANCE_POSES]
+    assert names[0] == "HANDS UP" and len(set(names)) == len(names) and len(DANCE_POSES) >= 35
     for name, targets, drag in DANCE_POSES:
         if drag:
             part, path = drag
-            assert not targets and part in ("lh", "rh", "w") and 2 <= len(path) <= 8, name
+            assert not targets and part in ("lh", "rh", "lk", "rk", "w", "hd") and 2 <= len(path) <= 12, name
             for dx, dy in path:
-                assert abs(dx) <= 1.4 and -1.2 <= dy <= 2.6, name
+                reasonable(name, part, dx, dy)
             continue
         assert 2 <= len(targets) <= 4, name
         assert len({p for p, _, _ in targets}) == len(targets), name
         for part, dx, dy in targets:
-            assert part in ("lh", "rh", "lf", "rf", "w") and abs(dx) <= 1.4 and -1.1 <= dy <= 2.6, name
-    assert sum(1 for _, _, d in DANCE_POSES if d) >= 4 and any(t[0] == "w" for _, ts, _ in DANCE_POSES for t in ts)
+            reasonable(name, part, dx, dy)
+    used = {t[0] for _, ts, _ in DANCE_POSES for t in ts} | {d[0] for _, _, d in DANCE_POSES if d}
+    assert used == {"lh", "rh", "lf", "rf", "lk", "rk", "w", "hd"}
+    assert sum(1 for _, _, d in DANCE_POSES if d) >= 14
+
+
+def test_beat_synced_poses_start_on_the_beat_and_the_round_lasts_the_song():
+    bpm = 120.0  # 1 beat = 0.5 s, 1 ท่า = 8 beat = 4 s, intro 4 beat = 2 s
+    engine, clock, out, round_id = dance_round(dance_bpm=bpm, dance_song_s=60.0, dance_drag_every=0)
+    t0 = engine.play_t0
+    body = sent(out, STATE)[-1]
+    assert engine.pose_n == 0 and body["poses_total"] == 14 and body["limit_s"] == 58.0 and body["bpm"] == 120.0
+    run(engine, clock, 2.0)
+    assert engine.pose_n == 1 and abs(engine.pose_t0 - (t0 + 2.0)) < 1e-6
+    assert sent(out, STATE)[-1]["pose_window_s"] == 3.0
+    touch(engine, round_id, ["lh", "rh"])  # แตะครบเร็ว: ท่าถัดไปยังเริ่มตรง beat ไม่เร็วขึ้น
+    assert engine.pose_phase == "gap" and abs(engine.pose_end - (t0 + 6.0)) < 1e-6
+    run(engine, clock, 4.0)
+    assert engine.pose_n == 2 and abs(engine.pose_t0 - (t0 + 6.0)) < 1e-6
+    assert "song_t" in sent(out, STATE)[-1]
+    run(engine, clock, 53.0)
+    result = sent(out, RESULT)[-1]
+    assert result["reason"] == "complete" and result["poses"] == 14 and result["duration_s"] == 58.0
 
 
 def drag_round(**overrides):
