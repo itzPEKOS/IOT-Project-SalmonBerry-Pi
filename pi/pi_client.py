@@ -465,18 +465,28 @@ class DanceTargets:
     ท่าลาก (slider แบบ osu!) = "rh=dx:dy;dx:dy;..." วงเริ่มโผล่ drag_lead_s แล้วลูกบอลวิ่งตามเส้นใน drag_slide_s
     ทุกเฟรมระหว่างลูกบอลวิ่ง: ส่วนของร่างกายอยู่ในวงตาม (follow) ไหม → follow = สัดส่วนเฟรมที่อยู่บนลูกบอล
     ภาพของรอบ dance กลับซ้าย-ขวาเหมือนกระจก (ภาพสดและคลิป) ตำแหน่งเป้าที่ส่งออกเป็นพิกัดบนภาพที่กลับแล้ว (0-1)"""
-    JOINT = {"lh": "l_wrist", "rh": "r_wrist", "lf": "l_ankle", "rf": "r_ankle"}
-    SIDE = {"l": (255, 209, 71), "r": (138, 92, 255), "w": (60, 201, 255)}   # BGR: ฟ้า = ซ้าย, ชมพู = ขวา, เหลือง = เอว
+    JOINT = {"lh": "l_wrist", "rh": "r_wrist", "lf": "l_ankle", "rf": "r_ankle", "lk": "l_knee", "rk": "r_knee"}
+    PARTS = ("lh", "rh", "lf", "rf", "lk", "rk", "w", "hd")
+    # MediaPipe 33 จุด: มือ = ข้อมือ + โคนนิ้วก้อย + โคนนิ้วชี้ + นิ้วโป้ง (กำมือก็ยังเห็น), เท้า = ข้อเท้า + ส้น + ปลายเท้า
+    MP_POINTS = {"lh": (15, 17, 19, 21), "rh": (16, 18, 20, 22), "lf": (27, 29, 31), "rf": (28, 30, 32)}
+    HEAD = [JOINTS.index(n) for n in ("nose", "l_eye", "r_eye")]
+    SIDE = {"l": (255, 209, 71), "r": (138, 92, 255), "w": (60, 201, 255), "h": (232, 241, 244)}
+    # BGR: ฟ้า = ซ้าย, ชมพู = ขวา, เหลือง = เอว, ขาว = หัว
     TOUCHED = (107, 227, 59)                            # BGR: เขียว = แตะแล้ว / อยู่บนลูกบอล
     MISSED = (78, 59, 255)                              # BGR: แดง = หลุดลูกบอล
     SHOULDERS = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder")]
     HIPS = [JOINTS.index(n) for n in ("l_hip", "r_hip")]
 
-    def __init__(self, radius=0.35, min_radius_px=22.0, min_conf=0.4, rate_hz=10.0, follow=1.3):
+    def __init__(self, radius=0.22, min_radius_px=14.0, min_conf=0.4, rate_hz=10.0, follow=1.7, drag_size=0.75):
         self.radius, self.min_radius_px, self.min_conf = radius, min_radius_px, min_conf
-        self.follow_scale = follow  # วงตามลูกบอล = รัศมีเป้า × ค่านี้
+        self.follow_scale = follow  # วงตามลูกบอล = รัศมีลูกบอล × ค่านี้ (ใหญ่กว่าที่เห็นนิดหน่อยให้ตามทัน)
+        self.drag_size = drag_size  # ท่าลาก: รางและลูกบอลเล็กกว่าเป้าแตะ
+        self.flip_votes = 0         # เฟรมติดกันที่ทิศของตัวไม่ตรงกับ axes ปัจจุบัน (กันสลับเพราะโมเดลพลาดเฟรมเดียว)
         self.period = 1.0 / rate_hz
         self.anchor = None  # (x, y, ความยาวลำตัว) ล่าสุดที่เห็น ใช้ตอนเริ่มท่าแล้วมองไม่เห็นตัว
+        # ทิศ "ขวาของผู้เล่น" และ "ลงล่าง" บนภาพดิบ: กล้องตั้งปกติ = ((-1, 0), (0, 1)) (ภาพไม่กลับ ขวาของผู้เล่นอยู่ซ้ายภาพ)
+        # กล้องติดกลับหัว = ((1, 0), (0, -1)) หาเองจากไหล่และสะโพกทุกครั้งที่เห็นตัว จึงไม่ต้องตั้งค่า
+        self.axes = ((-1.0, 0.0), (0.0, 1.0))
         self.reset()
 
     def reset(self):
@@ -502,25 +512,77 @@ class DanceTargets:
             return None
         return (float(ax), float(ay), scale) if scale > 8 else None
 
-    def joint_xy(self, part, cur):
-        """ตำแหน่งของส่วนที่ใช้แตะ (ภาพดิบ) หรือ None ถ้ามองไม่ชัด · เอว = กึ่งกลางสะโพกสองข้าง"""
+    def body_axes(self, cur):
+        """ทิศขวาของผู้เล่นและทิศลงล่างบนภาพดิบ (ปัดเป็นแนวนอน / แนวตั้ง) จากไหล่ขวา - ไหล่ซ้าย และไหล่ → สะโพก
+        ใช้วางเป้าให้ถูกด้านแม้กล้องติดกลับหัว (ภาพดิบหัวกลับ ซ้าย-ขวาสลับ) คืน None ถ้าเห็นไม่พอ"""
         if cur is None:
             return None
         xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
+        ls, rs = self.SHOULDERS
+        if conf[ls] < self.min_conf or conf[rs] < self.min_conf:
+            return None
+        mid = (xy[ls] + xy[rs]) / 2
+        hp = [j for j in self.HIPS if conf[j] >= self.min_conf]
+        hd = [j for j in self.HEAD if conf[j] >= self.min_conf]
+        if hp:
+            down = xy[hp].mean(axis=0) - mid
+        elif hd:  # ไม่เห็นสะโพก: หัวอยู่ฝั่งตรงข้ามกับ "ลงล่าง"
+            down = mid - xy[hd].mean(axis=0)
+        else:
+            return None
+        right = xy[rs] - xy[ls]
+        if abs(down[1]) >= abs(down[0]):  # ตัวตั้ง (ปกติ / กลับหัว)
+            return ((float(np.sign(right[0]) or -1.0), 0.0), (0.0, float(np.sign(down[1]) or 1.0)))
+        return ((0.0, float(np.sign(right[1]) or 1.0)), (float(np.sign(down[0]) or 1.0), 0.0))  # กล้องตะแคง
+
+    def joint_points(self, part, cur, full=None):
+        """จุดบนภาพดิบที่นับว่าเป็นส่วนนั้น (จุดไหนเข้าวงก็นับ) [] ถ้ามองไม่ชัด
+        มือ / เท้า: ใช้ 33 จุดของ MediaPipe ถ้ามี (ข้อมือ นิ้ว / ข้อเท้า ส้น ปลายเท้า) ไม่มีใช้ข้อมือ / ข้อเท้า
+        เอว = กึ่งกลางสะโพก, หัว = จมูก (หรือกลางตา)"""
+        if cur is None:
+            return []
+        xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
         if part == "w":
             hp = [j for j in self.HIPS if conf[j] >= self.min_conf]
-            return xy[hp].mean(axis=0) if hp else None
+            return [xy[hp].mean(axis=0)] if hp else []
+        if part == "hd":
+            hd = [j for j in self.HEAD if conf[j] >= self.min_conf]
+            return [xy[hd[0]] if hd[0] == self.HEAD[0] else xy[hd].mean(axis=0)] if hd else []
+        pts = []
+        if full is not None and part in self.MP_POINTS:
+            fxy, fvis = np.asarray(full[0], float), np.asarray(full[1], float)
+            pts = [fxy[i] for i in self.MP_POINTS[part] if i < len(fvis) and fvis[i] >= self.min_conf]
         j = JOINTS.index(self.JOINT[part])
-        return xy[j] if conf[j] >= self.min_conf else None
+        if conf[j] >= self.min_conf:
+            pts.append(xy[j])
+        return pts
+
+    def near(self, part, cur, full, x, y, r):
+        return any(np.hypot(p[0] - x, p[1] - y) <= r for p in self.joint_points(part, cur, full))
+
+    def watch_orientation(self, cur):
+        """ทิศของตัวผู้เล่นบนภาพ อัปเดตทุกเฟรม ต้องเห็นทิศใหม่ติดกัน 5 เฟรมถึงจะเปลี่ยน"""
+        axes = self.body_axes(cur)
+        if axes is None or axes == self.axes:
+            self.flip_votes = 0
+            return
+        self.flip_votes += 1
+        if self.flip_votes >= 5:
+            self.axes, self.flip_votes = axes, 0
 
     def set_pose(self, pose_n, text, cur, shape, now=0.0, lead=0.8, slide=2.0):
         """เริ่มท่าใหม่: แปลงเป้าเป็นตำแหน่งบนภาพ (ภาพดิบ: ขวาของผู้เล่นอยู่ซ้ายของภาพ)"""
         h, w = shape[:2]
         anchor = self.body_anchor(cur) or self.anchor or (w / 2, h * 0.3, h * 0.25)
         self.anchor = anchor
+        (rx, ry), (dx_, dy_) = self.axes
         ax, ay, scale = anchor
         r = max(self.min_radius_px, self.radius * scale)
-        place = lambda dx, dy: (min(max(ax - dx * scale, r), w - r), min(max(ay + dy * scale, r), h - r))
+
+        def place(dx, dy):  # ขวาของผู้เล่น dx และลงล่าง dy (หน่วยความยาวลำตัว) → พิกัดภาพดิบ
+            x = ax + (dx * rx + dy * dx_) * scale
+            y = ay + (dx * ry + dy * dy_) * scale
+            return min(max(x, r), w - r), min(max(y, r), h - r)
         self.pose_n, self.targets, self.touched, self.drag = pose_n, [], [], None
         for item in str(text or "").split(","):
             if "=" in item:  # ท่าลาก
@@ -532,13 +594,13 @@ class DanceTargets:
                     except ValueError:
                         continue
                     pts.append(place(dx, dy))
-                if (part in self.JOINT or part == "w") and len(pts) >= 2:
-                    self.drag = {"part": part, "pts": pts, "r": r, "t0": now, "lead": float(lead or 0.8),
+                if part in self.PARTS and len(pts) >= 2:
+                    self.drag = {"part": part, "pts": pts, "r": max(self.min_radius_px * 0.8, r * self.drag_size), "t0": now, "lead": float(lead or 0.8),
                                  "slide": max(0.1, float(slide or 2.0)), "samples": 0, "hits": 0, "on": False,
                                  "done": False, "ball": pts[0]}
                 continue
             bits = item.split(":")
-            if len(bits) != 3 or not (bits[0] in self.JOINT or bits[0] == "w"):
+            if len(bits) != 3 or bits[0] not in self.PARTS:
                 continue
             try:
                 x, y = place(float(bits[1]), float(bits[2]))
@@ -562,8 +624,8 @@ class DanceTargets:
             left -= length
         return pts[-1]
 
-    def update(self, t, cur, shape):
-        """เรียกทุกเฟรมตอน DANCE คืนข้อความ rlgl/dance/touch ที่ควรส่งตอนนี้ หรือ None"""
+    def update(self, t, cur, shape, full=None):
+        """เรียกทุกเฟรมตอน DANCE (full = 33 จุดของ MediaPipe ถ้ามี) คืนข้อความ rlgl/dance/touch ที่ควรส่งตอนนี้ หรือ None"""
         h, w = shape[:2]
         if cur is not None:
             seen = self.body_anchor(cur)
@@ -573,8 +635,7 @@ class DanceTargets:
         for tg in self.targets:
             if tg["part"] in self.touched:
                 continue
-            p = self.joint_xy(tg["part"], cur)
-            if p is not None and np.hypot(p[0] - tg["x"], p[1] - tg["y"]) <= tg["r"]:
+            if self.near(tg["part"], cur, full, tg["x"], tg["y"], tg["r"]):
                 self.touched.append(tg["part"])
                 new = True
         d = self.drag
@@ -583,8 +644,7 @@ class DanceTargets:
             prog = (el - d["lead"]) / d["slide"]
             d["ball"] = self.point_at(d["pts"], prog)
             if 0 <= prog <= 1:
-                p = self.joint_xy(d["part"], cur)
-                d["on"] = p is not None and np.hypot(p[0] - d["ball"][0], p[1] - d["ball"][1]) <= d["r"] * self.follow_scale
+                d["on"] = self.near(d["part"], cur, full, d["ball"][0], d["ball"][1], d["r"] * self.follow_scale)
                 d["samples"] += 1
                 d["hits"] += int(d["on"])
             elif prog > 1:
@@ -613,8 +673,13 @@ class DanceTargets:
         elif msg.get("phase") == "pose":
             self.judgement = ""
 
+    @property
+    def upside_down(self):
+        """กล้องติดกลับหัว (หน้าเว็บหมุนภาพ 180° เอง ด้วย RLGL_STREAM_ROTATE=180) ข้อความบนคลิปต้องเขียนกลับหัวไว้"""
+        return self.axes[1][1] < 0
+
     def color(self, part):
-        return self.SIDE["w" if part == "w" else part[0]]
+        return self.SIDE["w" if part == "w" else "h" if part == "hd" else part[0]]
 
     def draw(self, img, mirrored=True):
         """วาดเป้าบนภาพ (mirrored = ภาพกลับซ้าย-ขวาแล้ว): มือ / เอว = วงกลม, เท้า = สี่เหลี่ยม, แตะแล้ว = เขียวทึบ
@@ -644,7 +709,7 @@ class DanceTargets:
             y, r = int(round(tg["y"])), int(round(tg["r"]))
             done = tg["part"] in self.touched
             color = self.TOUCHED if done else self.color(tg["part"])
-            round_shape = not tg["part"].endswith("f")
+            round_shape = tg["part"] not in ("lf", "rf", "lk", "rk")
             overlay = img.copy()
             if round_shape:
                 cv2.circle(overlay, (x, y), r, color, -1, cv2.LINE_AA)
@@ -1319,8 +1384,10 @@ class App:
                             if rec is not None:
                                 rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
                             link.hit()
+                if mode == "dance":
+                    dance.watch_orientation(cur)
                 if state == "DANCE":
-                    dance_msg = dance.update(now, cur, frame.shape)
+                    dance_msg = dance.update(now, cur, frame.shape, pose.all_points)
                     if dance_msg is not None and mq:
                         mq.publish("rlgl/dance/touch", dance_msg, qos=0)
                 if r.triggered:
@@ -1345,8 +1412,12 @@ class App:
                     rec_img = vis.copy()
                     if state == "DANCE":
                         dance.draw(rec_img)
+                    if dance.upside_down:  # กล้องกลับหัว: เขียนข้อความบนภาพที่หมุนแล้วหมุนกลับ หน้าเว็บหมุนคลิปอีกทีจะอ่านได้ปกติ
+                        rec_img = cv2.rotate(rec_img, cv2.ROTATE_180)
                     draw_overlay(rec_img, state, det, r, None, caught, fps, infer_ms, connected)
                     dance.draw_info(rec_img)
+                    if dance.upside_down:
+                        rec_img = cv2.rotate(rec_img, cv2.ROTATE_180)
                     if a.stream_box:
                         if state == "DANCE":
                             dance.draw(vis)
@@ -1492,7 +1563,7 @@ def main():
     ap.add_argument("--lock-limit", type=float, default=0.5, help="sniper: crosshair แตะตัว / อยู่ในกรอบกี่วินาที = lock (กดยิงตอนนี้ = โดน)")
     ap.add_argument("--stream-box", action="store_true",
                     help="sniper / dance: วาดแถบสถานะ + hit box / เป้าลงภาพสดด้วย (ปกติหน้าเว็บวาดเอง)")
-    ap.add_argument("--dance-radius", type=float, default=0.35,
+    ap.add_argument("--dance-radius", type=float, default=0.22,
                     help="JUST DANCE: รัศมีเป้าเทียบความยาวลำตัว (ใหญ่ขึ้น = แตะง่ายขึ้น)")
     ap.add_argument("--calib", type=float, default=5.0, help="(--sim) วินาทีที่ให้ยืนนิ่งตอนเริ่ม")
     ap.add_argument("--backend", default=os.environ.get("RLGL_BACKEND"),

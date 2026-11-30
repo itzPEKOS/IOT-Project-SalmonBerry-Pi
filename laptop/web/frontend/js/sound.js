@@ -15,7 +15,10 @@ const MUSIC = {
   lobby: ["bgm_christmas_1.mp3", "bgm_christmas_2.mp3"],  // หน้าเลือกเกม, calibrate, scoreboard
   rlgl: ["bgm_squidgame.mp3"],                             // เกม 1: เล่นตอนไฟเขียว หยุดตอนเตือน/ไฟแดง
   sniper: ["bgm_christmas_3.mp3"],                         // เกม 2: ตลอดช่วง SNIPER
+  dance: ["dance.mp3"],                                    // เกม 3: เพลง 1 นาที ท่าตรงจังหวะ (sfx/dance.json) ไม่วน
 };
+const NO_LOOP = new Set(["dance"]);
+const SYNC_TOLERANCE_S = 0.15;
 const MUSIC_VOLUME = 0.35;
 const STORAGE_KEY = "rlgl-sound";
 
@@ -100,8 +103,16 @@ export class Sound {
     this.music.play().catch(() => {});
   }
 
+  /** เพลงที่ต้องตรงกับเกม (JUST DANCE): ถ้าเวลาเพลงห่างจากเวลาเกมเกิน SYNC_TOLERANCE_S ให้กระโดดไปตรงเวลาเกม */
+  sync(track, seconds) {
+    if (this.track !== track || !Number.isFinite(seconds) || seconds < 0) return;
+    const m = this.music;
+    if (Number.isFinite(m.duration) && seconds >= m.duration) return;
+    if (Math.abs(m.currentTime - seconds) > SYNC_TOLERANCE_S && m.readyState >= 1) m.currentTime = seconds;
+  }
+
   next() {
-    if (this.track === null) return;
+    if (this.track === null || NO_LOOP.has(this.track)) return;
     const list = MUSIC[this.track];
     this.index = (this.index + 1) % list.length;
     this.music.src = BASE + list[this.index];
@@ -119,5 +130,6 @@ export function musicFor({ tab, screen, state }) {
     return { track: "rlgl", pause: true };  // นับถอยหลัง, เตือน, ไฟแดง: หยุดเพลงไว้
   }
   if (screen === "sniper") return { track: "sniper", pause: state !== "SNIPER" };
+  if (screen === "dance") return { track: "dance", pause: state !== "DANCE" };  // นับถอยหลังเงียบ เริ่มเพลงพร้อม GO
   return { track: null, pause: false };     // หน้าผล: เงียบให้ได้ยินเสียงชนะ/แพ้
 }

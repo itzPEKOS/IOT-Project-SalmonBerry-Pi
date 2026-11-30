@@ -56,34 +56,78 @@ EPS = 1e-3  # กันเวลาทศนิยมคลาดนิดเด
 
 # ---------- JUST DANCE ----------
 # เป้าของแต่ละท่า: (ส่วนของร่างกาย, dx, dy) วัดจากกึ่งกลางไหล่ หน่วย = ความยาวลำตัว (ไหล่ → สะโพก)
-# dx บวก = ขวาของจอที่กลับซ้าย-ขวาแล้ว (= ขวาของผู้เล่น), dy บวก = ลงล่าง · สะโพกอยู่ราว dy 1.0 เท้าอยู่ราว dy 2.6
-# lh / rh = มือซ้าย / ขวา (ข้อมือ), lf / rf = เท้าซ้าย / ขวา (ข้อเท้า), w = เอว (กึ่งกลางสะโพก ปกติอยู่ที่ 0, 1.0)
-# ท่าแบบลาก (slider แบบ osu!): (ส่วนของร่างกาย, เส้นทาง) วงเริ่มโผล่ก่อน dance_drag_lead_s แล้วลูกบอลวิ่งตามเส้นใน
-# dance_drag_slide_s ผู้เล่นต้องเอามือ / เอวตามลูกบอลไป คะแนนตามสัดส่วนเวลาที่อยู่บนลูกบอล (follow)
-DANCE_PARTS = ("lh", "rh", "lf", "rf", "w")
-DANCE_POSES = (
-    ("HANDS UP", (("lh", -0.75, -1.0), ("rh", 0.75, -1.0)), None),
+# dx บวก = ขวาของผู้เล่น (ขวาของจอที่กลับซ้าย-ขวาแล้ว), dy บวก = ลงล่าง
+# ตำแหน่งปกติตอนยืน: หัว (จมูก) dy -0.45, ไหล่ 0, สะโพก 1.0, เข่า 1.8, ข้อเท้า 2.6 · มือเอื้อมได้ราว 1.15 จากไหล่ (±0.35, 0)
+# ส่วนที่ใช้แตะ: lh / rh = มือซ้าย / ขวา (ข้อมือ นิ้ว หรือกำมือก็ได้), lf / rf = เท้าซ้าย / ขวา, lk / rk = เข่าซ้าย / ขวา,
+#              w = เอว (กึ่งกลางสะโพก), hd = หัว (จมูก)
+# กติกาความสมเหตุสมผล: เท้าอยู่ต่ำกว่าสะโพกเสมอ (dy >= 2.0), เข่า dy 1.2-1.9, หัว dy -0.7 ถึง -0.2, มือไม่เกินระยะเอื้อม
+# ท่าลาก (slider แบบ osu!): (ส่วนของร่างกาย, เส้นทาง) วงเริ่มโผล่ก่อนแล้วลูกบอลวิ่งตามเส้น ผู้เล่นต้องตามลูกบอลไป
+DANCE_PARTS = ("lh", "rh", "lf", "rf", "lk", "rk", "w", "hd")
+
+
+def _mirror(targets):
+    """ท่าซ้าย ↔ ขวา: สลับข้างของส่วนที่ใช้และกลับ dx"""
+    swap = {"lh": "rh", "rh": "lh", "lf": "rf", "rf": "lf", "lk": "rk", "rk": "lk"}
+    return tuple((swap.get(p, p), -dx, dy) for p, dx, dy in targets)
+
+
+def _mirror_path(drag):
+    part, path = drag
+    return ({"lh": "rh", "rh": "lh", "lk": "rk", "rk": "lk"}.get(part, part), tuple((-dx, dy) for dx, dy in path))
+
+
+def _circle(cx, cy, r, start_deg=-90, turns=1.0, n=10):
+    import math
+    return tuple((round(cx + r * math.cos(math.radians(start_deg + 360 * turns * i / n)), 2),
+                  round(cy + r * math.sin(math.radians(start_deg + 360 * turns * i / n)), 2)) for i in range(n + 1))
+
+
+_TOUCH = [  # (ชื่อท่าด้านขวา, เป้า, ชื่อท่ากลับข้าง หรือ None = สมมาตรแล้ว)
+    ("HANDS UP", (("lh", -0.6, -1.0), ("rh", 0.6, -1.0)), None),
     ("T-POSE", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0)), None),
-    ("DISCO R", (("rh", 0.8, -1.0), ("lh", -0.6, 0.9)), None),
-    ("DISCO L", (("lh", -0.8, -1.0), ("rh", 0.6, 0.9)), None),
-    ("STEP R", (("rf", 1.0, 2.5), ("rh", 1.3, 0.0)), None),
-    ("STEP L", (("lf", -1.0, 2.5), ("lh", -1.3, 0.0)), None),
-    ("STAR L", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("lf", -0.9, 2.5)), None),
-    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.9, 2.5)), None),
-    ("KNEE R", (("rf", 0.3, 1.9), ("lh", -0.9, -0.6)), None),
-    ("KNEE L", (("lf", -0.3, 1.9), ("rh", 0.9, -0.6)), None),
-    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.9, 2.5), ("rf", 0.9, 2.5)), None),
-    ("LOW", (("lh", -0.7, 1.3), ("rh", 0.7, 1.3)), None),
-    ("LEAN L", (("w", -0.45, 1.0), ("rh", 0.9, -0.8)), None),
-    ("LEAN R", (("w", 0.45, 1.0), ("lh", -0.9, -0.8)), None),
-    ("SQUAT", (("w", 0.0, 1.45), ("lh", -0.7, 0.8), ("rh", 0.7, 0.8)), None),
-    ("SWIPE R", (), ("rh", ((1.2, -0.9), (1.35, -0.3), (1.3, 0.3), (1.0, 0.8)))),
-    ("SWIPE L", (), ("lh", ((-1.2, -0.9), (-1.35, -0.3), (-1.3, 0.3), (-1.0, 0.8)))),
-    ("RAINBOW R", (), ("rh", ((-0.3, -1.0), (0.1, -1.15), (0.6, -1.05), (1.05, -0.65), (1.3, 0.05)))),
-    ("RAINBOW L", (), ("lh", ((0.3, -1.0), (-0.1, -1.15), (-0.6, -1.05), (-1.05, -0.65), (-1.3, 0.05)))),
-    ("HIP SWAY", (), ("w", ((-0.4, 1.0), (-0.15, 1.05), (0.15, 1.05), (0.4, 1.0)))),
-    ("HIP DIP", (), ("w", ((0.35, 1.0), (0.15, 1.35), (-0.15, 1.35), (-0.35, 1.0)))),
-)
+    ("CLAP UP", (("lh", -0.15, -1.15), ("rh", 0.15, -1.15)), None),
+    ("LOW WIDE", (("lh", -0.85, 1.05), ("rh", 0.85, 1.05)), None),
+    ("TOUCH KNEES", (("lh", -0.3, 1.7), ("rh", 0.3, 1.7), ("w", 0.0, 1.2)), None),
+    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.8, 2.55), ("rf", 0.8, 2.55)), None),
+    ("SQUAT", (("w", 0.0, 1.45), ("lh", -0.75, 0.9), ("rh", 0.75, 0.9)), None),
+    ("DISCO R", (("rh", 0.8, -1.0), ("lh", -0.5, 1.0)), "DISCO L"),
+    ("STEP R", (("rf", 0.9, 2.55), ("rh", 1.25, -0.2)), "STEP L"),
+    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.8, 2.55)), "STAR L"),
+    ("KNEE UP R", (("rk", 0.25, 1.25), ("lh", -0.9, -0.6)), "KNEE UP L"),
+    ("RUNNING R", (("rk", 0.2, 1.3), ("lh", -0.4, -0.9), ("rh", 0.9, 0.6)), "RUNNING L"),
+    ("LEAN R", (("w", 0.45, 1.0), ("lh", -0.9, -0.8)), "LEAN L"),
+    ("HEAD TILT R", (("hd", 0.45, -0.4), ("lh", -1.0, -0.5)), "HEAD TILT L"),
+    ("POINT R", (("rh", 1.2, -0.7), ("lh", -0.6, 0.9), ("lf", -0.3, 2.6)), "POINT L"),
+    ("SIDE KICK R", (("rf", 0.9, 2.2), ("lh", -1.2, -0.2), ("rh", 1.2, -0.2)), "SIDE KICK L"),
+]
+_DRAG = [  # (ชื่อท่าด้านขวา, (ส่วนที่ลาก, เส้นทาง), ชื่อท่ากลับข้าง หรือ None)
+    ("SWIPE R", ("rh", ((1.15, -0.85), (1.3, -0.3), (1.25, 0.3), (0.95, 0.8))), "SWIPE L"),
+    ("RAINBOW R", ("rh", ((-0.3, -1.0), (0.1, -1.15), (0.6, -1.05), (1.05, -0.65), (1.3, 0.05))), "RAINBOW L"),
+    ("CIRCLE R", ("rh", _circle(0.9, -0.45, 0.35)), "CIRCLE L"),
+    ("WAVE R", ("rh", ((-0.3, -0.95), (0.05, -1.1), (0.4, -0.9), (0.75, -1.05), (1.1, -0.8), (1.3, -0.35))), "WAVE L"),
+    ("CROSS PUNCH R", ("rh", ((1.2, -0.2), (0.6, -0.35), (0.0, -0.4), (-0.45, -0.35))), "CROSS PUNCH L"),
+    ("KNEE RISE R", ("rk", ((0.25, 1.8), (0.25, 1.5), (0.25, 1.25))), "KNEE RISE L"),
+    ("HIP SWAY", ("w", ((-0.4, 1.0), (-0.15, 1.05), (0.15, 1.05), (0.4, 1.0))), None),
+    ("HIP DIP", ("w", ((0.35, 1.0), (0.15, 1.35), (-0.15, 1.35), (-0.35, 1.0))), None),
+    ("HIP CIRCLE", ("w", _circle(0.0, 1.1, 0.2, start_deg=180)), None),
+    ("HEAD SWAY", ("hd", ((-0.35, -0.4), (-0.12, -0.5), (0.12, -0.5), (0.35, -0.4))), None),
+]
+
+
+def _build_poses():
+    poses = []
+    for name, targets, other in _TOUCH:
+        poses.append((name, tuple(targets), None))
+        if other:
+            poses.append((other, _mirror(targets), None))
+    for name, drag, other in _DRAG:
+        poses.append((name, (), drag))
+        if other:
+            poses.append((other, (), _mirror_path(drag)))
+    return tuple(poses)
+
+
+DANCE_POSES = _build_poses()  # index 0 = HANDS UP (ท่าแรกของทุกรอบ)
 DANCE_POINTS = {"perfect": 300, "good": 100}
 DANCE_PARTIAL = 25  # MISS: ได้คะแนนปลอบใจต่อเป้าที่แตะแล้ว
 
@@ -149,6 +193,16 @@ class Config:
     dance_follow_perfect: float = 0.8  # อยู่บนลูกบอล >= 80% ของทาง = PERFECT
     dance_follow_good: float = 0.5     # >= 50% = GOOD, น้อยกว่า = MISS
     dance_drag_every: int = 3        # ท่าลากโผล่ราว 1 ใน 3 ท่า (0 = ไม่มีท่าลาก)
+    # ตรงจังหวะเพลง: dance_bpm > 0 = ทุกท่าเริ่มตรง beat (ไม่สนว่าแตะครบเร็วแค่ไหน) จำนวนท่ามาจากความยาวเพลง
+    # ค่าเหล่านี้อ่านจาก sfx/dance.json (ไฟล์เพลงที่ตัดไว้แล้ว) ตอนเปิด engine
+    dance_bpm: float = 0.0
+    dance_song_s: float = 60.0       # ความยาวเพลง = ความยาวรอบ
+    dance_offset_s: float = 0.0      # beat แรกอยู่ที่วินาทีนี้ของเพลง
+    dance_intro_beats: float = 4     # ก่อนท่าแรก (1 ห้อง) ให้ผู้เล่นฟังจังหวะ
+    dance_pose_beats: float = 8      # 1 ท่า = 8 beat (2 ห้อง)
+    dance_window_beats: float = 6    # แตะ / ลากได้ใน 6 beat แรกของท่า ที่เหลือโชว์ผล
+    dance_drag_lead_beats: float = 2   # ท่าลาก: วงเริ่มโผล่ 2 beat แล้วลูกบอลวิ่ง
+    dance_drag_slide_beats: float = 3.5
 
 
 def _number(value):
@@ -366,8 +420,36 @@ class Engine:
             return None
         return DANCE_POSES[self.dance_order[n - 1]]
 
+    # ---- จังหวะเพลง ----
+    def _synced(self):
+        return self.c.dance_bpm > 0
+
+    def _beat(self):
+        return 60.0 / self.c.dance_bpm
+
+    def _pose_count(self):
+        if self._synced():
+            room = self.c.dance_song_s - self.c.dance_offset_s - self.c.dance_intro_beats * self._beat()
+            return max(1, int(room / (self.c.dance_pose_beats * self._beat()) + 1e-6))
+        return max(1, int(self.c.dance_poses))
+
+    def _pose_start(self, n):
+        """เวลาที่ท่าที่ n เริ่ม (ตรง beat) ใช้เมื่อ _synced()"""
+        beats = self.c.dance_intro_beats + (n - 1) * self.c.dance_pose_beats
+        return self.play_t0 + self.c.dance_offset_s + beats * self._beat()
+
+    def _drag_lead(self):
+        return self.c.dance_drag_lead_beats * self._beat() if self._synced() else self.c.dance_drag_lead_s
+
+    def _drag_slide(self):
+        return self.c.dance_drag_slide_beats * self._beat() if self._synced() else self.c.dance_drag_slide_s
+
+    def _gap_end(self, now):
+        """ช่วงโชว์ผลจบเมื่อไหร่: ตรงจังหวะ = ตอนท่าถัดไปเริ่ม, ไม่ตรงจังหวะ = พัก dance_gap_s"""
+        return self._pose_start(self.pose_n + 1) if self._synced() else now + self.c.dance_gap_s
+
     def _dance_begin(self, now):
-        count = max(1, int(self.c.dance_poses))
+        count = self._pose_count()
         drags = [i for i, pose in enumerate(DANCE_POSES) if pose[2]]
         touches = [i for i, pose in enumerate(DANCE_POSES) if not pose[2]]
         every = max(0, int(self.c.dance_drag_every))
@@ -379,13 +461,20 @@ class Engine:
             options = [i for i in pool if i != order[-1]] or pool
             order.append(self.rng.choice(options))
         self.dance_order = order
-        self._next_pose(now)
+        if self._synced():  # ฟังเพลงก่อน dance_intro_beats แล้วท่าแรกเริ่มตรง beat
+            self.pose_n, self.pose_phase = 0, "gap"
+            self.pose_end = self._pose_start(1)
+            self._send_state()
+        else:
+            self._next_pose(now)
 
     def _is_drag(self, pose=None):
         pose = pose or self._pose()
         return bool(pose and pose[2])
 
     def _pose_window(self, pose=None):
+        if self._synced():
+            return self.c.dance_window_beats * self._beat()
         if self._is_drag(pose):
             return self.c.dance_drag_lead_s + self.c.dance_drag_slide_s + self.c.dance_drag_grace_s
         return self.c.dance_pose_s
@@ -393,7 +482,8 @@ class Engine:
     def _next_pose(self, now):
         self.pose_n += 1
         self.pose_phase = "pose"
-        self.pose_t0, self.pose_end = now, now + self._pose_window()
+        start = self._pose_start(self.pose_n) if self._synced() else now
+        self.pose_t0, self.pose_end = start, start + self._pose_window()
         self.pose_touched = {}
         self.drag_follow = 0.0
         self._send_state()
@@ -430,7 +520,7 @@ class Engine:
         if complete is None:
             return self._judge_drag(now, pose)
         if complete:
-            result = "perfect" if took <= self.c.dance_pose_s * self.c.dance_perfect + EPS else "good"
+            result = "perfect" if took <= self._pose_window() * self.c.dance_perfect + EPS else "good"
             self.combo += 1
             self.max_combo = max(self.max_combo, self.combo)
             points = round(DANCE_POINTS[result] * (1 + min(self.combo - 1, 10) / 10))
@@ -446,7 +536,7 @@ class Engine:
                               "touched": len(self.pose_touched), "targets": len(pose[1]),
                               "time_s": round(took, 2) if complete else None, "points": points})
         self.pose_phase = "gap"
-        self.pose_end = now + self.c.dance_gap_s
+        self.pose_end = self._gap_end(now)
         self._send_state()
 
     def _judge_drag(self, now, pose):
@@ -472,7 +562,7 @@ class Engine:
                               "part": pose[2][0], "follow": round(follow, 2), "touched": None, "targets": None,
                               "time_s": None, "points": points})
         self.pose_phase = "gap"
-        self.pose_end = now + self.c.dance_gap_s
+        self.pose_end = self._gap_end(now)
         self._send_state()
 
     def _dance_tick(self, now):
@@ -490,6 +580,9 @@ class Engine:
 
     def _dance_limit(self):
         """เวลาทั้งรอบ: ตามท่าที่สุ่มได้ (ท่าลากยาวกว่าท่าแตะนิดหน่อย) ก่อนเริ่มเล่นประมาณจากท่าแตะ"""
+        if self._synced():  # จบตอนท่าสุดท้ายหมดรอบ (ไม่เกินความยาวเพลง)
+            beats = self.c.dance_intro_beats + self._pose_count() * self.c.dance_pose_beats
+            return round(self.c.dance_offset_s + beats * self._beat(), 1)
         if self.dance_order:
             return round(sum(self._pose_window(DANCE_POSES[i]) + self.c.dance_gap_s for i in self.dance_order), 1)
         return max(1, int(self.c.dance_poses)) * (self.c.dance_pose_s + self.c.dance_gap_s)
@@ -742,8 +835,8 @@ class Engine:
     def _dance_fields(self, now):
         body = {"score": self.score, "combo": self.combo, "max_combo": self.max_combo,
                 "perfect": self.judged["perfect"], "good": self.judged["good"], "miss": self.judged["miss"],
-                "poses_total": max(1, int(self.c.dance_poses)), "pose_s": self.c.dance_pose_s,
-                "pose_gap_s": self.c.dance_gap_s, "perfect_s": round(self.c.dance_pose_s * self.c.dance_perfect, 2)}
+                "poses_total": self._pose_count(), "pose_s": round(self._pose_window(), 2),
+                "pose_gap_s": self.c.dance_gap_s, "perfect_s": round(self._pose_window() * self.c.dance_perfect, 2)}
         pose = self._pose() if self.state == "DANCE" else None
         if pose:
             wanted = [part for part, _, _ in pose[1]]
@@ -752,11 +845,15 @@ class Engine:
                         pose_left_s=round(max(0.0, self.pose_end - now), 2) if self.pose_end else 0.0,
                         touched=",".join(p for p in wanted if p in self.pose_touched))
             if pose[2]:
-                body.update(drag_lead_s=self.c.dance_drag_lead_s, drag_slide_s=self.c.dance_drag_slide_s,
+                body.update(drag_lead_s=round(self._drag_lead(), 3), drag_slide_s=round(self._drag_slide(), 3),
                             follow=round(self.drag_follow, 2))
             for k in (1, 2):  # ท่าถัดไปสองท่า (หน้าเว็บโชว์ NEXT)
                 nxt = self._pose(self.pose_n + k)
                 body[f"next{k}"] = pose_text(nxt[1], nxt[2]) if nxt else ""
+        if self.state == "DANCE" and self.play_t0 is not None:
+            body["song_t"] = round(now - self.play_t0, 2)  # วินาทีของเพลง (หน้าเว็บใช้เล่นเพลงให้ตรงกับเกม)
+        if self._synced():
+            body["bpm"] = self.c.dance_bpm
         if self.last_judgement:
             body.update(last_judgement=self.last_judgement, last_points=self.last_points,
                         last_pose_n=self.pose_log[-1]["n"] if self.pose_log else None)
@@ -797,7 +894,7 @@ class Engine:
             done = len(self.pose_log)
             body.update(score=self.score, perfect=self.judged["perfect"], good=self.judged["good"],
                         misses=self.judged["miss"], max_combo=self.max_combo, poses=done,
-                        poses_total=max(1, int(self.c.dance_poses)), limit_s=self._dance_limit(),
+                        poses_total=self._pose_count(), limit_s=self._dance_limit(),
                         grade=dance_grade(self.score, done), pose_log=list(self.pose_log))
         if self.round_mode == "sniper":
             body.update(hits=self.hits, dodges=self.dodges, lives_left=self.lives, limit_s=self._limit(),

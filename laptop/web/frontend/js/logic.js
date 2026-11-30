@@ -410,7 +410,7 @@ export function kcalPerSample(accRmsG, gyroRmsDps, weightKg = 60) {
 }
 
 // ---------------------------------------------------------------- JUST DANCE
-export const DANCE_PART_LABEL = { lh: "L HAND", rh: "R HAND", lf: "L FOOT", rf: "R FOOT", w: "WAIST" };
+export const DANCE_PART_LABEL = { lh: "L HAND", rh: "R HAND", lf: "L FOOT", rf: "R FOOT", lk: "L KNEE", rk: "R KNEE", w: "WAIST", hd: "HEAD" };
 
 /** ท่าจาก game engine "lh:-0.75:-1.00,rh:..." → [{part, dx, dy}] (dx บวก = ขวาของผู้เล่น หน่วย = ความยาวลำตัว) */
 export function parsePose(text) {

@@ -423,6 +423,17 @@ test("background music follows the screen and pauses on red light", () => {
   assert.deepEqual(musicFor({ tab: "live", screen: "play", state: "COUNTDOWN" }), { track: "rlgl", pause: true });
   assert.deepEqual(musicFor({ tab: "live", screen: "sniper", state: "SNIPER" }), { track: "sniper", pause: false });
   assert.deepEqual(musicFor({ tab: "live", screen: "duel", state: "GAME_OVER" }), { track: null, pause: false });
+  // JUST DANCE: นับถอยหลังเงียบ เพลงเริ่มพร้อม GO
+  assert.deepEqual(musicFor({ tab: "live", screen: "dance", state: "COUNTDOWN" }), { track: "dance", pause: true });
+  assert.deepEqual(musicFor({ tab: "live", screen: "dance", state: "DANCE" }), { track: "dance", pause: false });
+});
+
+test("dance part labels cover knees and head", () => {
+  assert.equal(DANCE_PART_LABEL.lk, "L KNEE");
+  assert.equal(DANCE_PART_LABEL.rk, "R KNEE");
+  assert.equal(DANCE_PART_LABEL.hd, "HEAD");
+  const t = parsePose("rk:0.25:1.25,hd:0.45:-0.4");
+  assert.deepEqual(t.map((x) => x.part), ["rk", "hd"]);
 });
 
 // ---------- แคลอรี (ต้องตรงกับ backend/calories.py) ----------
@@ -436,7 +447,7 @@ test("calories from the wrist use the same numbers as the backend", () => {
 });
 
 // ---------------------------------------------------------------- JUST DANCE
-import { causeText as causeText2, controlsFor as controlsFor2, danceStats, miniPose, parsePose, parseTargets, partsOf, poseLeft,
+import { DANCE_PART_LABEL, causeText as causeText2, controlsFor as controlsFor2, danceStats, miniPose, parsePose, parseTargets, partsOf, poseLeft,
   poseMarks, screenFor as screenFor2 } from "../../frontend/js/logic.js";
 
 test("dance: screens and controls", () => {

@@ -30,6 +30,17 @@ DEVICE_ID = "game-01"
 STATUS_TOPIC = STATUS_PREFIX + DEVICE_ID
 TICK_S = 0.05
 ENV_FILE = pathlib.Path(__file__).resolve().parent.parent / "infra" / ".env"
+SONG_FILE = pathlib.Path(__file__).resolve().parent.parent.parent / "sfx" / "dance.json"  # เพลงของ JUST DANCE
+
+
+def load_song():
+    """จังหวะเพลงของ JUST DANCE (bpm, offset_s, duration_s) จาก sfx/dance.json ไม่มีไฟล์ = ไม่ตรงจังหวะ"""
+    try:
+        song = json.loads(SONG_FILE.read_text(encoding="utf-8"))
+        return {"bpm": float(song["bpm"]), "offset_s": float(song.get("offset_s", 0)),
+                "duration_s": float(song.get("duration_s", 60))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def load_env():
@@ -57,7 +68,12 @@ def parse_args(env):
     p.add_argument("--auto-fire", action="store_true",
                    help="sniper: โดนเองเมื่อลำตัวอยู่ในกรอบครบเวลา ไม่ต้องกดปุ่มยิง (แบบเดิม)")
     p.add_argument("--dance-poses", type=int, default=16, help="JUST DANCE: จำนวนท่าต่อรอบ")
-    p.add_argument("--dance-pose", type=float, default=3.0, help="JUST DANCE: วินาทีที่ให้แตะเป้าให้ครบต่อท่า")
+    p.add_argument("--dance-pose", type=float, default=3.0,
+                   help="JUST DANCE แบบไม่ตรงจังหวะเพลง: วินาทีที่ให้แตะเป้าให้ครบต่อท่า")
+    p.add_argument("--dance-bpm", type=float, default=None,
+                   help="JUST DANCE: จังหวะเพลง (ค่าเริ่มต้นอ่านจาก sfx/dance.json) 0 = ไม่ตรงจังหวะ ใช้ --dance-poses / --dance-pose")
+    p.add_argument("--dance-pose-beats", type=int, default=8,
+                   help="JUST DANCE ตรงจังหวะ: ท่าละกี่บีต (8 = 2 ห้อง ≈ 14 ท่า/นาที, 6 ≈ 18 ท่า เร็วขึ้น; ต่ำสุด 6)")
     p.add_argument("--auto-lights", action="store_true",
                    help="เกม 1: ไฟสลับเองตามเวลาสุ่ม (ค่าเริ่มต้น = คนคุมกดปุ่ม joystick / Enter เปลี่ยนไฟ)")
     p.add_argument("--camera-only", action="store_true",
@@ -100,6 +116,7 @@ class Runner:
                         lights="auto" if args.auto_lights else "button",
                         sniper_fire=not args.auto_fire,
                         dance_poses=max(1, args.dance_poses), dance_pose_s=args.dance_pose,
+                        **self.song_settings(args),
                         judge=("camera",) if args.camera_only else Config.judge)
         self.engine = Engine(config, publish=self.publish)
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"{DEVICE_ID}-{os.getpid()}")
@@ -138,6 +155,19 @@ class Runner:
             return
         if isinstance(payload, dict) and payload.get("device_id") != DEVICE_ID:
             self.inbox.put(("message", message.topic, payload))
+
+    @staticmethod
+    def song_settings(args):
+        """ท่าของ JUST DANCE ตรงจังหวะเพลง: bpm / จุดเริ่ม / ความยาวจาก sfx/dance.json (--dance-bpm ทับได้)"""
+        song = load_song()
+        bpm = args.dance_bpm if args.dance_bpm is not None else song["bpm"] if song else 0.0
+        if bpm <= 0:
+            return {"dance_bpm": 0.0}
+        beats = max(6, args.dance_pose_beats)  # น้อยกว่า 6 บีตแตะไม่ทัน
+        return {"dance_bpm": bpm, "dance_offset_s": song["offset_s"] if song else 0.0,
+                "dance_song_s": song["duration_s"] if song else 60.0,
+                "dance_pose_beats": beats, "dance_window_beats": beats - 2,
+                "dance_drag_lead_beats": min(2.0, beats / 4), "dance_drag_slide_beats": beats - 2 - min(2.0, beats / 4) - 0.5}
 
     def publish(self, topic, body, qos=0, retain=False):
         self.client.publish(topic, self._wrap(body), qos=qos, retain=retain)
@@ -239,7 +269,8 @@ class Runner:
                 mode.append("ตัดสินจากกล้องอย่างเดียว")
             mode.append(f"เช็ก sensor: {', '.join(c.sensors) or 'ไม่เช็ก'}")
             mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ (lock {c.lock_limit_s:g} วิ)"
-                        f" · dance {c.dance_poses} ท่า × {c.dance_pose_s:g} วิ")
+                        + (f" · dance ตรงจังหวะเพลง {c.dance_bpm:g} BPM {c.dance_song_s:g} วิ" if c.dance_bpm > 0
+                           else f" · dance {c.dance_poses} ท่า × {c.dance_pose_s:g} วิ"))
             say(" | ".join(mode))
         try:
             while self.running:

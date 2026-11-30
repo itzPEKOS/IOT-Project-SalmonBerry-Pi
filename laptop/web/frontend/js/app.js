@@ -824,12 +824,15 @@ function renderSniper() {
 const PIXEL_HAND = ["...x.x...", ".x.x.x.x.", ".x.x.x.x.", ".xxxxxxx.", "xxxxxxxx.", "xxxxxxxx.", ".xxxxxxx.", "..xxxxx..", "..xxxxx.."];
 const PIXEL_FOOT = ["xx.x.x.", "xx.....", ".......", ".xxxxx.", "xxxxxxx", "xxxxxxx", ".xxxxx.", ".xxxx..", ".xxxx..", "..xxx.."];
 const PIXEL_WAIST = ["xxxxxxxxx", "xxxxxxxxx", "xxxx.xxxx", "xxx...xxx", "xxx...xxx", "xxx...xxx", "xxx...xxx"];
+const PIXEL_KNEE = ["xxx....", "xxx....", "xxx....", "xxxx...", ".xxxxx.", "..xxxxx", "....xxx", "....xxx"];
+const PIXEL_HEAD = ["..xxxxx..", ".xxxxxxx.", "xxxxxxxxx", "xx.xxx.xx", "xxxxxxxxx", "xxx...xxx", ".xxxxxxx.", "..xxxxx.."];
 const iconCache = {};
 /** ไอคอนมือ / เท้าแบบ pixel (สีตาม currentColor) มือซ้ายกับขวากลับด้านกัน */
 function partIcon(part) {
   if (iconCache[part]) return iconCache[part];
-  const rows = part === "w" ? PIXEL_WAIST : part.endsWith("h") ? PIXEL_HAND : PIXEL_FOOT;
-  const flip = part === "rh" || part === "lf";
+  const rows = part === "w" ? PIXEL_WAIST : part === "hd" ? PIXEL_HEAD : part.endsWith("k") ? PIXEL_KNEE
+    : part.endsWith("h") ? PIXEL_HAND : PIXEL_FOOT;
+  const flip = part === "rh" || part === "lf" || part === "lk";
   const w = rows[0].length, h = rows.length;
   let rects = "";
   rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === "x") rects += `<rect x="${flip ? w - 1 - x : x}" y="${y}" width="1" height="1"/>`; }));
@@ -849,18 +852,19 @@ function shownImage(holder) {
 
 /** เป้าแตะ: วงสีตามข้าง + วง approach ที่หดเข้ามาตามเวลาที่เหลือของท่า (แบบ osu!) */
 function targetHtml(t, rect, cls, approach) {
-  const d = Math.max(70, Math.round(t.r * 2 * rect.width));
+  const d = Math.max(40, Math.round(t.r * 2 * rect.width));
   const x = Math.round(rect.left + t.x * rect.width), y = Math.round(rect.top + t.y * rect.height);
   const label = cls === "hit" ? "HIT!" : cls === "miss" ? "MISS" : DANCE_PART_LABEL[t.part];
   return `<div class="dt ${t.part[0]} ${cls}" style="left:${x}px;top:${y}px;--d:${d}px;--a:${approach.toFixed(3)}"><div class="ring"></div>
     <div class="disc">${partIcon(t.part)}</div><span class="tag">${label}</span></div>`;
 }
 
-const SIDE_COLOR = { l: "var(--cyan)", r: "var(--pink)", w: "var(--yellow)" };
+const SIDE_COLOR = { l: "var(--cyan)", r: "var(--pink)", w: "var(--yellow)", h: "var(--text)" };
+const FOLLOW_SCALE = 1.7;  // วงตามลูกบอล = รัศมีลูกบอล × ค่านี้ (เท่ากับ Pi)
 /** slider (ท่าลาก) แบบ osu!: รางสีเข้มขอบขาว, วงเริ่ม + approach circle, ลูกบอลวิ่งตามเส้น + วงตาม (เขียว = ตามทัน) */
 function sliderHtml(drag, rect, state, msg, judged, now) {
   const px = drag.pts.map((p) => ({ x: rect.left + p.x * rect.width, y: rect.top + p.y * rect.height }));
-  const r = Math.max(30, drag.r * rect.width);
+  const r = Math.max(14, drag.r * rect.width);
   const color = SIDE_COLOR[drag.part[0]] ?? "var(--cyan)";
   const prog = dragProgress(state, app.stateAt ?? now, now);
   const ball = pointAt(px, prog);
@@ -873,17 +877,17 @@ function sliderHtml(drag, rect, state, msg, judged, now) {
   const followColor = result ? (result === "miss" ? "var(--red)" : "var(--green)") : prog < 0 ? "rgba(244,241,232,.5)"
     : msg?.on ? "var(--green)" : "var(--red)";
   const svg = `<svg class="dn-slider" width="100%" height="100%">
-    <path d="${d}" fill="none" stroke="#f4f1e8" stroke-width="${(2 * r + 10).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>
+    <path d="${d}" fill="none" stroke="#f4f1e8" stroke-width="${(2 * r + 6).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>
     <path d="${d}" fill="none" stroke="#1c0f1e" stroke-width="${(2 * r).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity=".88"/>
     <circle cx="${end.x}" cy="${end.y}" r="${r * 0.9}" fill="none" stroke="#f4f1e8" stroke-width="3" opacity=".7"/>
     ${prog < 0 ? `<circle cx="${px[0].x}" cy="${px[0].y}" r="${(r * (1 + 1.6 * leadLeft)).toFixed(1)}" fill="none" stroke="${color}" stroke-width="5"/>` : ""}
-    ${prog >= 0 ? `<circle cx="${ball.x}" cy="${ball.y}" r="${(r * 0.8).toFixed(1)}" fill="${color}" stroke="#05060f" stroke-width="3"/>
-      <circle cx="${ball.x}" cy="${ball.y}" r="${(r * 1.3).toFixed(1)}" fill="none" stroke="${followColor}" stroke-width="5"/>` : ""}
+    ${prog >= 0 ? `<circle cx="${ball.x}" cy="${ball.y}" r="${(r * 0.85).toFixed(1)}" fill="${color}" stroke="#05060f" stroke-width="3"/>
+      <circle cx="${ball.x}" cy="${ball.y}" r="${(r * FOLLOW_SCALE).toFixed(1)}" fill="none" stroke="${followColor}" stroke-width="4"/>` : ""}
   </svg>`;
   // วงเริ่ม (ไอคอน + ป้ายว่าใช้อะไรลาก) โชว์จนลูกบอลออกวิ่ง, % ที่ตามทันอยู่ข้างลูกบอล
   const start = prog < 0 ? `<div class="dt ${drag.part[0]} start" style="left:${px[0].x}px;top:${px[0].y}px;--d:${Math.round(2 * r)}px">
       <div class="disc">${partIcon(drag.part)}</div><span class="tag">${DANCE_PART_LABEL[drag.part]}</span></div>` : "";
-  const pct = prog >= 0 ? `<span class="dn-follow" style="left:${ball.x + r * 1.35 + 8}px;top:${ball.y}px;color:${followColor}">${Math.round(followed * 100)}%</span>` : "";
+  const pct = prog >= 0 ? `<span class="dn-follow" style="left:${ball.x + r * FOLLOW_SCALE + 8}px;top:${ball.y}px;color:${followColor}">${Math.round(followed * 100)}%</span>` : "";
   return svg + start + pct;
 }
 
@@ -892,8 +896,11 @@ function renderDanceTargets(state, now) {
   const holder = $("#v-dance [data-stream]");
   const msg = app.latest[T.dance];
   const fresh = msg && msg.round_id === state.round_id && msg.pose_n === state.pose_n && now - (app.danceAt ?? 0) < DANCE_STALE_MS;
-  const targets = state.state === "DANCE" && fresh ? parseTargets(msg.targets) : [];
-  const drag = state.state === "DANCE" && fresh ? parseDragTargets(msg.drag) : null;
+  // กล้องติดกลับหัว (RLGL_STREAM_ROTATE=180): ภาพถูกหมุน 180° ด้วย CSS ตำแหน่งเป้าจาก Pi (พิกัดบนภาพก่อนหมุน) ต้องหมุนตาม
+  const turn = app.config.stream_rotate === 180 ? (p) => ({ ...p, x: 1 - p.x, y: 1 - p.y }) : (p) => p;
+  const targets = state.state === "DANCE" && fresh ? parseTargets(msg.targets).map(turn) : [];
+  let drag = state.state === "DANCE" && fresh ? parseDragTargets(msg.drag) : null;
+  if (drag) drag = { ...drag, pts: drag.pts.map(turn) };
   const touched = new Set([...partsOf(state.touched), ...(fresh ? partsOf(msg.touched) : [])]);
   const judged = state.phase === "gap" && app.judge?.n === state.pose_n ? app.judge : null;
   const missed = judged?.result === "miss";
@@ -941,7 +948,10 @@ function renderDance() {
   const poseS = num(state.pose_s) ? state.pose_s : DANCE_POSE_S;
   let cls = "yellow", title = "GET READY", text = "Stand where the camera sees your whole body", left = 0;
   const judged = state.state === "DANCE" && state.phase === "gap" && app.judge?.n === n ? app.judge : null;
-  if (judged) {
+  if (state.state === "DANCE" && !n) {  // ช่วงนับจังหวะก่อนท่าแรก (ตรงจังหวะเพลง)
+    title = "LISTEN TO THE BEAT…";
+    text = "The first move drops on the beat";
+  } else if (judged) {
     const [c, word] = JUDGE_TEXT[judged.result] ?? ["grey", "…"];
     cls = c;
     title = judged.points ? `${word}  +${judged.points}` : word;
@@ -966,7 +976,7 @@ function renderDance() {
   // ไม่มีข้อความ rlgl/dance/touch จาก Pi ในรอบนี้ = Pi ยังรัน pi_client.py รุ่นที่ไม่มี JUST DANCE (หรือไม่ได้รัน)
   const piMsg = app.latest[T.dance];
   const piOk = piMsg && piMsg.round_id === state.round_id && now - (app.danceAt ?? 0) < 2000;
-  if (state.state === "DANCE" && !judged && !piOk && now - (app.goAt ?? now) > 1500) {
+  if (state.state === "DANCE" && n && !judged && !piOk && left < poseS - 1) {
     cls = "grey";
     title = "NO TARGETS FROM THE PI";
     text = "The Pi is not sending rlgl/dance/touch · copy the new pi_client.py to the Pi and restart it";
@@ -984,6 +994,8 @@ function renderDance() {
   const nextHtml = [state.next1, state.next2].map((t, i) => (t ? miniCard(t, `POSE ${n + i + 1}`) : "")).join("");
   const nextBox = $("#dn-next");
   if (nextBox.dataset.html !== nextHtml) { nextBox.innerHTML = nextHtml; nextBox.dataset.html = nextHtml; }
+  // เพลงตรงกับเวลาเกม: engine ส่ง song_t (วินาทีตั้งแต่เริ่มเต้น) มากับทุก state
+  if (state.state === "DANCE" && num(state.song_t)) sound.sync("dance", state.song_t + (now - (app.stateAt ?? now)) / 1000);
   renderDanceTargets(state, now);
   renderHearts($("#v-dance"));
   renderCountdown($("#v-dance"));

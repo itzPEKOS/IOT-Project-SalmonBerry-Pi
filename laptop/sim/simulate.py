@@ -254,7 +254,14 @@ class Round:
         from engine.core import DANCE_TOUCH, MODE, Config, Engine
 
         clock = {"t": time.time()}
-        engine = Engine(Config(calib_s=5.0, sensors=(), require=(), dance_poses=12),
+        song = {}
+        try:  # ท่าตรงจังหวะเพลงเหมือนเกมจริง (sfx/dance.json) ไม่มีไฟล์ = ใช้เวลาคงที่ 12 ท่า
+            song = json.loads((pathlib.Path(__file__).resolve().parents[2] / "sfx" / "dance.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        timing = ({"dance_bpm": float(song["bpm"]), "dance_offset_s": float(song.get("offset_s", 0)),
+                   "dance_song_s": float(song.get("duration_s", 60))} if song.get("bpm") else {"dance_poses": 12})
+        engine = Engine(Config(calib_s=5.0, sensors=(), require=(), **timing),
                         publish=lambda topic, body, qos=0, retain=False: self.d.send("game-01", topic, body, qos, retain),
                         clock=lambda: clock["t"])
         engine.message(MODE, {"mode": "dance"})
@@ -287,7 +294,7 @@ class Round:
                         plan[engine.pose_n] = {"skill": min(1.0, max(0.0, random.gauss(chance - 0.05, 0.12))),
                                                "samples": 0, "hits": 0, "done": False}
                     p = plan[engine.pose_n]
-                    prog = (took - engine.c.dance_drag_lead_s) / engine.c.dance_drag_slide_s
+                    prog = (took - engine._drag_lead()) / engine._drag_slide()
                     on = 0 <= prog <= 1 and random.random() < p["skill"]
                     if 0 <= prog <= 1:
                         p["samples"] += 1
