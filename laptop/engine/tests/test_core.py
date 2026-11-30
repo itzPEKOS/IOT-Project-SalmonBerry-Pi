@@ -1147,3 +1147,15 @@ def test_drag_poses_are_mixed_in_but_never_twice_in_a_row():
     assert kinds[0] is False and 5 <= sum(kinds) <= 20
     assert not any(a and b for a, b in zip(kinds, kinds[1:]))
     assert engine._dance_limit() == round(sum((3.2 if k else 3.0) + 0.8 for k in kinds), 1)
+
+
+def test_resting_heart_rate_uses_the_estimate_when_nothing_is_confirmed():
+    engine, clock, out = make()
+    start(engine, clock, out)
+    engine.message(VISION, {"event": "heartbeat", "player_seen": True})
+    for est in (70, 74):
+        engine.message(HEARTRATE, {"bpm": 0, "bpm_est": est})
+    engine.message(HEARTRATE, {"bpm": 0, "bpm_est": 0})
+    run(engine, clock, 5.0)
+    engine.command("abort")
+    assert result(out)["bpm_rest"] == 72

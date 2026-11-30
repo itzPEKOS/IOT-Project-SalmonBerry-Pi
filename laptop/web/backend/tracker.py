@@ -36,6 +36,7 @@ class Outcome:
 @dataclass
 class RoundNumbers:
     bpm: list = field(default_factory=list)
+    bpm_estimated: bool = False  # มีค่าประมาณ (bpm_est) ปนอยู่ใน bpm
     red_motion_max: float | None = None
     red_acc_peak_max: float | None = None
     red_light_count: int = 0
@@ -45,6 +46,16 @@ class RoundNumbers:
     imu_playing: int = 0         # จำนวนข้อความ IMU ที่ใช้คิดแคลอรี
     last_playing_state: str | None = None
     red_acc_recent: list = field(default_factory=list)  # (เวลาที่มาถึง, ค่า) ที่ยังตัดสินไม่ได้ว่าอยู่รอยต่อไหม
+
+
+def heart_reading(payload):
+    """ชีพจรจาก rlgl/wrist/heartrate: ใช้ bpm (ESP ยืนยันแล้ว) ก่อน ไม่มีค่อยใช้ bpm_est (ค่าประมาณจากคลื่น)
+    คืน (bpm, เป็นค่าประมาณไหม) หรือ None ถ้าไม่มีค่าในช่วง 45-180"""
+    for key, estimated in (("bpm", False), ("bpm_est", True)):
+        value = payload.get(key)
+        if is_number(value) and BPM_MIN <= value <= BPM_MAX:
+            return value, estimated
+    return None
 
 
 def motion_ratio(payload):
@@ -85,11 +96,12 @@ class GameTracker:
 
     def handle(self, topic, payload):
         if topic == HEARTRATE:
-            bpm = payload.get("bpm")
-            if not (is_number(bpm) and BPM_MIN <= bpm <= BPM_MAX):
+            reading = heart_reading(payload)
+            if reading is None:
                 return Outcome(accepted=False)
             if self.state in PLAYING:
-                self.numbers.bpm.append(bpm)
+                self.numbers.bpm.append(reading[0])
+                self.numbers.bpm_estimated |= reading[1]
         elif topic == STATE:
             self._on_state(payload)
         elif topic == VISION and self.state == "RED_LIGHT":
@@ -156,6 +168,7 @@ class GameTracker:
         if numbers.bpm:
             summary["bpm_avg"] = round(sum(numbers.bpm) / len(numbers.bpm), 1)
             summary["bpm_max"] = max(numbers.bpm)
+            summary["bpm_estimated"] = int(numbers.bpm_estimated)
         if numbers.red_motion_max is not None:
             summary["red_motion_max"] = numbers.red_motion_max
         if numbers.red_acc_peak_max is not None:

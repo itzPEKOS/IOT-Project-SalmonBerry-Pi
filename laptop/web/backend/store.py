@@ -31,7 +31,7 @@ RESULT_FIELDS = {"reason": str, "duration_s": float, "caught_part": str, "caught
                  "score": float, "perfect": float, "good": float, "max_combo": float, "poses": float, "grade": str,
                  "level": str}
 # คอลัมน์ที่เพิ่มทีหลัง: ฐานข้อมูลเก่าจะถูกเพิ่มให้ตอนเปิด
-ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INTEGER", "dodges": "INTEGER",
+ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "bpm_estimated": "INTEGER", "hits": "INTEGER", "dodges": "INTEGER",
                  "sniper_id": "INTEGER REFERENCES players(id)", "shots": "INTEGER", "misses": "INTEGER",
                  "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT", "calories_kcal": "REAL",
                  "score": "INTEGER", "perfect": "INTEGER", "good": "INTEGER", "max_combo": "INTEGER",
@@ -39,7 +39,7 @@ ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INT
 SHOT_LOG_MAX = 200  # นัดต่อรอบที่เก็บได้ (60 วิ ยิงได้ไม่เกิน 120 นัดเพราะ reload 0.5 วิ)
 POSE_LOG_MAX = 100  # ท่าต่อรอบที่เก็บได้ (ค่าเริ่มต้น 16 ท่า)
 JUDGEMENTS = ("perfect", "good", "miss")
-SUMMARY_FIELDS = {"bpm_avg": float, "bpm_max": float, "red_light_count": float, "red_motion_max": float,
+SUMMARY_FIELDS = {"bpm_avg": float, "bpm_max": float, "bpm_estimated": float, "red_light_count": float, "red_motion_max": float,
                   "red_acc_peak_max": float, "closest_call": float, "distance_cm": float,
                   "finish_state": str, "calories_kcal": float}
 
@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS rounds (
 SELECT_ROUND = """
 SELECT r.id AS number, r.round_id, r.mode, p.name AS player, s.name AS sniper, r.started_at, r.ended_at,
        r.duration_s, r.result, r.reason, r.finish_state, r.caught_part, r.caught_red_s, r.caught_score_ratio,
-       r.distance_cm, r.bpm_rest, r.bpm_avg, r.bpm_max, r.red_light_count, r.red_motion_max,
+       r.distance_cm, r.bpm_rest, r.bpm_avg, r.bpm_max, r.bpm_estimated, r.red_light_count, r.red_motion_max,
        r.red_acc_peak_max, r.closest_call, r.hits, r.dodges, r.shots, r.misses, r.lives_left, r.limit_s,
        r.shot_log, r.calories_kcal, r.score, r.perfect, r.good, r.max_combo, r.poses, r.grade, r.pose_log,
        r.clip_file, CASE WHEN r.mode = 'dance' THEN COALESCE(r.level, 'easy') END AS level

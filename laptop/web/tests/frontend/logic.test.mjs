@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {
   clock, countdown, screenFor, causeText, partName, progress, bpmFresh, Recorder, whatHappened, roundLabel,
   countdownPhase, roundLimit, controlsFor, duelOutcome, shotStats, shotMarks, clipOffset, nearShot, percent,
-  SNIPER_LIMIT_S,
+  SNIPER_LIMIT_S, heartReading,
 } from "../../frontend/js/logic.js";
 
 test("clock shows minutes, seconds and tenths", () => {
@@ -520,4 +520,22 @@ test("dance sliders: paths from the engine and the Pi, ball position and timing"
   assert.equal(dragProgress(state, 0, 1800), 0.5);
   assert.equal(dragProgress({ ...state, phase: "gap" }, 0, 0), 2);
   assert.equal(miniDrag(pose).pts.length, 2);
+});
+
+test("heart rate falls back to the estimate and says so", () => {
+  assert.deepEqual(heartReading({ bpm: 72, bpm_est: 90 }), { bpm: 72, estimated: false });
+  assert.deepEqual(heartReading({ bpm: 0, bpm_est: 81.6 }), { bpm: 82, estimated: true });
+  assert.equal(heartReading({ bpm: 0, bpm_est: 0 }), null);
+  assert.equal(heartReading({ bpm: 0, bpm_est: 230 }), null);
+  const rec = new Recorder();
+  feed(rec, [
+    [0, S, { round_id: "r1", state: "CALIBRATE" }],
+    [1000, "rlgl/wrist/heartrate", { bpm: 0, bpm_est: 70 }],
+    [2000, S, { round_id: "r1", state: "DANCE" }],
+    [2500, "rlgl/wrist/heartrate", { bpm: 0, bpm_est: 96 }],
+  ]);
+  const t = rec.timeline();
+  assert.deepEqual(t.bpm, [{ t: 0.5, v: 96 }]);
+  assert.equal(t.bpm_rest, 70);
+  assert.equal(t.bpm_estimated, true);
 });

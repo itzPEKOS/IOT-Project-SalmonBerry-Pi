@@ -250,3 +250,35 @@ def test_distance_and_closest_call_are_left_out_without_data():
     no_motion = ("rlgl/gateway/vision", {"event": "heartbeat", "fps": 15})
     summary = feed(GameTracker(), state("RED_LIGHT"), no_motion, result())[0][1]
     assert "distance_cm" not in summary and "closest_call" not in summary
+
+
+# ---------- ชีพจร: ESP ส่งค่ายืนยัน (bpm) และค่าประมาณ (bpm_est) ----------
+
+def heart(bpm_value, est):
+    return "rlgl/wrist/heartrate", {"bpm": bpm_value, "bpm_est": est}
+
+
+def test_estimate_is_used_when_there_is_no_confirmed_heart_rate():
+    t = GameTracker()
+    feed(t, state("GREEN_LIGHT"))
+    assert t.handle(*heart(0, 80)).accepted is True
+    t.handle(*heart(0, 90))
+    summary = feed(t, result())[0][1]
+    assert summary["bpm_avg"] == 85.0 and summary["bpm_max"] == 90
+    assert summary["bpm_estimated"] == 1
+
+
+def test_confirmed_heart_rate_wins_over_the_estimate():
+    t = GameTracker()
+    feed(t, state("GREEN_LIGHT"), heart(72, 95), heart(74, 60))
+    summary = feed(t, result())[0][1]
+    assert summary["bpm_max"] == 74
+    assert summary["bpm_estimated"] == 0
+
+
+def test_no_usable_heart_rate_is_still_rejected():
+    t = GameTracker()
+    feed(t, state("GREEN_LIGHT"))
+    for est in (0, 30, 200, None, "80"):
+        assert t.handle(*heart(0, est)).accepted is False, est
+    assert "bpm_estimated" not in feed(t, result())[0][1]

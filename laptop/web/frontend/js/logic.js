@@ -145,6 +145,16 @@ export function progress(distanceCm, trackCm) {
   return { covered_m: Math.round(covered / 10) / 10, total_m: Math.round(trackCm / 10) / 10, ratio: covered / trackCm };
 }
 
+/** ชีพจรจาก rlgl/wrist/heartrate: bpm (ESP ยืนยันแล้ว) ก่อน ไม่มีค่อยใช้ bpm_est (ค่าประมาณจากคลื่น)
+ * คืน { bpm (ปัดเป็นจำนวนเต็ม), estimated } หรือ null ถ้าไม่มีค่าในช่วง 45-180 (ช่วงเดียวกับ backend) */
+export function heartReading(payload) {
+  for (const [key, estimated] of [["bpm", false], ["bpm_est", true]]) {
+    const value = payload?.[key];
+    if (isNumber(value) && value >= 45 && value <= 180) return { bpm: Math.round(value), estimated };
+  }
+  return null;
+}
+
 export function bpmFresh(lastAtMs, nowMs) {
   return isNumber(lastAtMs) && nowMs - lastAtMs <= BPM_STALE_MS;
 }
@@ -165,6 +175,7 @@ export class Recorder {
     this.hitsSeen = [];
     this.lastHits = 0;
     this.bpmRest = null;
+    this.bpmEstimated = false;
     this.result = null;
     this.lastState = null;
   }
@@ -179,9 +190,13 @@ export class Recorder {
       return;
     }
     const playing = PLAYING.includes(this.lastState) && this.startMs !== null && !this.result;
-    if (topic === HEART && isNumber(payload.bpm)) {
-      if (this.lastState === "CALIBRATE") this.bpmRest = payload.bpm;
-      if (playing) this.samples.bpm.push({ t: this.at(nowMs), v: payload.bpm });
+    const heart = topic === HEART ? heartReading(payload) : null;
+    if (heart) {
+      if (this.lastState === "CALIBRATE") this.bpmRest = heart.bpm;
+      if (playing) {
+        this.samples.bpm.push({ t: this.at(nowMs), v: heart.bpm });
+        this.bpmEstimated ||= heart.estimated;
+      }
     } else if (topic === IMU && playing && isNumber(payload.gyro_rms)) {
       this.samples.gyro.push({ t: this.at(nowMs), v: payload.gyro_rms });
     } else if (topic === DISTANCE && playing && isNumber(payload.distance_cm)) {
@@ -231,6 +246,7 @@ export class Recorder {
       gyro: [...this.samples.gyro],
       hits: [...this.hitsSeen],
       bpm_rest: this.bpmRest,
+      bpm_estimated: this.bpmEstimated,
       result: this.result,
     };
   }

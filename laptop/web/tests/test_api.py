@@ -287,3 +287,13 @@ def test_a_dev_server_origin_is_allowed_only_when_configured(tmp_path):
     client, _ = make(tmp_path, cors_origins=(origin,))
     with client:
         assert client.get("/api/state", headers={"Origin": origin}).headers["access-control-allow-origin"] == origin
+
+
+def test_a_round_remembers_that_its_heart_rate_was_estimated(tmp_path):
+    client, _ = make(tmp_path)
+    with client:
+        inject(client, "rlgl/game/state", {"round_id": "h1", "state": "GREEN_LIGHT"})
+        inject(client, "rlgl/wrist/heartrate", {"bpm": 0, "bpm_est": 88})
+        inject(client, "rlgl/game/result", {"round_id": "h1", "result": "GAME_OVER", "reason": "camera"})
+        body = client.get("/api/rounds/h1").json()
+        assert body["bpm_avg"] == 88 and body["bpm_estimated"] == 1

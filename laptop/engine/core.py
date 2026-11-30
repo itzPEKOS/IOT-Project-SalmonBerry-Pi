@@ -334,8 +334,10 @@ class Engine:
             if payload.get("cmd") in ("start", "abort", "touch", "green", "red", "fire"):
                 self.command(payload["cmd"])
         elif topic == HEARTRATE:
-            bpm = payload.get("bpm")
-            if self.state == "CALIBRATE" and _number(bpm) and BPM_MIN <= bpm <= BPM_MAX:
+            # ใช้ bpm (ESP ยืนยันแล้ว) ก่อน ไม่มีค่อยใช้ bpm_est (ค่าประมาณ) เหมือน backend
+            bpm = next((payload[k] for k in ("bpm", "bpm_est")
+                        if _number(payload.get(k)) and BPM_MIN <= payload[k] <= BPM_MAX), None)
+            if self.state == "CALIBRATE" and bpm is not None:
                 self.bpm_rest.append(bpm)
         elif topic == DISTANCE:
             if self.state == "CALIBRATE" and _number(payload.get("distance_cm")):

@@ -7,6 +7,7 @@ import {
   miniDrag, miniPose, nearShot, parseDragPose, parseDragTargets, parsePose, parseTargets, partName, partsOf, percent,
   pointAt, poseLeft, poseMarks, progress, roundLabel, roundLimit,
   screenFor, shotMarks, shotStats, whatHappened,
+  heartReading,
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
 import { bpmChart, timelineChart } from "./charts.js";
@@ -200,9 +201,11 @@ function onMessage(topic, payload, now) {
       app.judge = { n: payload.last_pose_n, result: payload.last_judgement, points: payload.last_points, at: now };
     }
   }
-  if (topic === T.heart && num(payload.bpm)) {
+  const heart = topic === T.heart ? heartReading(payload) : null;
+  if (heart) {
     app.bpmAt = now;
-    app.bpmPoints.push({ ms: now, v: payload.bpm });
+    app.heart = heart;  // { bpm, estimated }: ค่าประมาณจะมีป้าย EST. บนหน้าเว็บ
+    app.bpmPoints.push({ ms: now, v: heart.bpm });
     if (app.bpmPoints.length > 400) app.bpmPoints.splice(0, app.bpmPoints.length - 400);
   }
   if (topic === T.aim) app.aimAt = now;
@@ -268,7 +271,33 @@ function renderChips() {
   if (top.innerHTML !== html) top.innerHTML = html;
 }
 
+/** ข้อความต่อท้ายเมื่อชีพจรของรอบเป็นค่าประมาณ (bpm_est) ไม่ใช่ค่าที่ ESP ยืนยัน */
+function bpmEst(data) {
+  return data?.bpm_estimated ? " · estimate" : "";
+}
+
+// ชื่อเกมมุมซ้ายบน: ตามเกมของรอบที่กำลังแสดง (หรือเกมที่เลือกไว้)
+const GAME_TITLES = {
+  rlgl: ['<span class="red">RED LIGHT</span> · <span class="green">GREEN LIGHT</span>', "Red Light · Green Light"],
+  sniper: ['<span class="red">SNIPER</span> DUEL', "Sniper Duel"],
+  dance: ['<span class="yellow">JUST</span> <span class="cyan">DANCE</span>', "Just Dance"],
+};
+
+function renderTitle() {
+  const state = app.latest[T.state];
+  const playing = state && state.state !== "IDLE" && app.screen !== "setup" && app.tab !== "board";
+  const mode = (playing ? state.mode || app.round?.mode : null) || app.session.mode || "rlgl";
+  const [html, text] = GAME_TITLES[mode] ?? GAME_TITLES.rlgl;
+  const h1 = $(".brand h1");
+  if (h1.dataset.mode !== mode) {
+    h1.dataset.mode = mode;
+    h1.innerHTML = html;
+    document.title = text;
+  }
+}
+
 function renderSubline() {
+  renderTitle();
   const state = app.latest[T.state];
   let text;
   if (app.tab === "board") {
@@ -606,11 +635,11 @@ function renderCalibrate() {
   if (!hold.hidden) $("#cal-left").textContent = String(Math.max(0, Math.ceil((1 - cal.progress) * cal.baseline_s)));
 
   // ผลเช็กของแต่ละ sensor มาจาก game engine (check_<ชื่อ> = ok / wait / fail / off)
-  const bpm = bpmFresh(app.bpmAt, now) ? app.latest[T.heart]?.bpm : null;
+  const heartNow = bpmFresh(app.bpmAt, now) ? app.heart : null;
   const distance = app.latest[T.distance]?.distance_cm;
   const value = {
     imu: { ok: "OK", wait: "...", fail: "NO DATA", off: "NOT USED" },
-    heart: { ok: num(bpm) ? `${bpm} BPM` : "OK", wait: "...", fail: "NO PULSE", off: "NOT USED" },
+    heart: { ok: heartNow ? `${heartNow.bpm} BPM${heartNow.estimated ? " EST." : ""}` : "OK", wait: "...", fail: "NO PULSE", off: "NOT USED" },
     camera: { ok: "OK", wait: "...", fail: "NOT SEEN", off: "NOT USED" },
     distance: { ok: num(distance) ? `${(distance / 100).toFixed(2)} m` : "OK", wait: "...", fail: "NO DATA", off: "NOT USED" },
     touch: { ok: "ONLINE", wait: "...", fail: "OFFLINE", off: "USE FINISH BUTTON" },
@@ -748,7 +777,8 @@ function renderHearts(section) {
   const timeline = app.recorder.timeline();
   const values = timeline.round_id === currentRoundId() ? timeline.bpm.map((b) => b.v) : [];
   const fresh = bpmFresh(app.bpmAt, Date.now());
-  const bpm = fresh ? app.latest[T.heart]?.bpm : null;
+  const bpm = fresh ? app.heart?.bpm : null;
+  const estimated = (fresh && app.heart?.estimated) || timeline.bpm_estimated;
   const rest = timeline.bpm_rest ?? app.round?.bpm_rest;
   const facts = [
     values.length ? `AVG ${Math.round(values.reduce((a, b) => a + b, 0) / values.length)}` : null,
@@ -759,12 +789,13 @@ function renderHearts(section) {
     if (!panel.dataset.built) {
       const compact = panel.hasAttribute("data-compact");
       panel.innerHTML = `<div style="text-align:center">${sprite("heart", compact ? 6 : 8)}<br><span class="live-tag" data-live>■ LIVE</span></div>
-        <div><div class="label">HEART RATE</div><div class="bpm"><span data-bpm>--</span><small>BPM</small></div><div class="label" data-facts style="color:var(--text)"></div></div>
+        <div><div class="label" data-hlabel>HEART RATE</div><div class="bpm"><span data-bpm>--</span><small>BPM</small></div><div class="label" data-facts style="color:var(--text)"></div></div>
         ${compact ? "" : '<canvas class="chart" data-chart></canvas>'}`;
       if (compact) panel.style.gridTemplateColumns = "auto 1fr";
       panel.dataset.built = "1";
     }
     $("[data-bpm]", panel).textContent = bpm ?? "--";
+    $("[data-hlabel]", panel).textContent = estimated ? "HEART RATE · EST." : "HEART RATE";
     $("[data-facts]", panel).textContent = facts || (fresh ? "" : "no reading for 10 s");
     const tag = $("[data-live]", panel);
     tag.textContent = fresh ? "■ LIVE" : "NO SIGNAL";
@@ -1070,7 +1101,7 @@ function renderDanceResult() {
       num(stats.avg_time_s) ? `avg ${stats.avg_time_s.toFixed(1)} s to touch all` : "per pose"],
     ["MAX COMBO", num(data.max_combo) ? `×${data.max_combo}` : "--", "poses in a row"],
     ["CALORIES", num(kcal) ? kcal.toFixed(1) : "--", "kcal · from wrist motion"],
-    ["HEART RATE", num(data.bpm_avg) || num(data.bpm_max) ? `${num(data.bpm_avg) ? Math.round(data.bpm_avg) : "--"}/${num(data.bpm_max) ? Math.round(data.bpm_max) : "--"}` : "--", "avg / max BPM"],
+    ["HEART RATE", num(data.bpm_avg) || num(data.bpm_max) ? `${num(data.bpm_avg) ? Math.round(data.bpm_avg) : "--"}/${num(data.bpm_max) ? Math.round(data.bpm_max) : "--"}` : "--", `avg / max BPM${bpmEst(data)}`],
   ].map(([label, value, text]) => `<div class="panel card"><div class="label">${esc(label)}</div><div class="v">${esc(value)}</div><p>${esc(text)}</p></div>`).join("");
   $("#dr-legend").innerHTML = `<span><i class="green"></i>PERFECT ×${stats.perfect ?? 0}</span><span><i class="cyan"></i>GOOD ×${stats.good ?? 0}</span>
     <span><i class="red"></i>MISS ×${stats.miss ?? 0}</span>`;
@@ -1107,7 +1138,7 @@ function renderResult() {
   }
   confetti(won);
 
-  const heartCard = ["HEART RATE", num(data.bpm_avg) || num(data.bpm_max) ? `${num(data.bpm_avg) ? Math.round(data.bpm_avg) : "--"}/${num(data.bpm_max) ? Math.round(data.bpm_max) : "--"}` : "--", "avg / max BPM"];
+  const heartCard = ["HEART RATE", num(data.bpm_avg) || num(data.bpm_max) ? `${num(data.bpm_avg) ? Math.round(data.bpm_avg) : "--"}/${num(data.bpm_max) ? Math.round(data.bpm_max) : "--"}` : "--", `avg / max BPM${bpmEst(data)}`];
   let cards;
   if (mode === "sniper") {
     cards = [
@@ -1240,7 +1271,7 @@ function renderDuel() {
       statCard(escaped && data.reason === "touch" ? "ESCAPE" : "SURVIVED", num(data.duration_s) ? data.duration_s.toFixed(1) : "--", `sec · of ${Math.round(num(data.limit_s) ? data.limit_s : SNIPER_LIMIT_S)}`),
       statCard("LIVES", lives !== null ? `${lives}/${SNIPER_LIVES}` : "--", lives === null ? "" : lives === 0 ? "all lost" : `${SNIPER_LIVES - lives} hit${SNIPER_LIVES - lives === 1 ? "" : "s"} taken`),
       statCard("CALORIES", num(kcalOf(data, roundId)) ? kcalOf(data, roundId).toFixed(1) : "--", "kcal · from wrist motion"),
-      statCard("AVG BPM", num(data.bpm_avg) ? String(Math.round(data.bpm_avg)) : "--", num(data.bpm_max) ? `peak ${Math.round(data.bpm_max)}` : "heart rate"),
+      statCard("AVG BPM", num(data.bpm_avg) ? String(Math.round(data.bpm_avg)) : "--", num(data.bpm_max) ? `peak ${Math.round(data.bpm_max)}${bpmEst(data)}` : "heart rate"),
     ].join("")}</div>`;
   $("#duel-sstats").className = `panel duel-panel ${done && out.winner === "sniper" ? "win red" : ""}`;
   $("#duel-sstats").innerHTML = `<div class="head"><i style="background:var(--red)"></i><span class="label ${out.winner === "sniper" ? "red" : ""}">${esc(out.sniper)} · SNIPER</span></div>
@@ -1623,7 +1654,7 @@ function renderDetail() {
     updatePlayhead();
     $("#d-mini").innerHTML = [
       ["TIME", clock(d.duration_s), ""], ["ACCURACY", percent(stats.accuracy), "red"],
-      ["CALORIES", num(d.calories_kcal) ? `${d.calories_kcal.toFixed(1)} kcal` : "--", "yellow"], ["MAX BPM", num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
+      ["CALORIES", num(d.calories_kcal) ? `${d.calories_kcal.toFixed(1)} kcal` : "--", "yellow"], [`MAX BPM${d.bpm_estimated ? " EST." : ""}`, num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
     ].map(([k, v, c]) => `<div><div class="label">${k}</div><div class="v ${c}">${esc(v)}</div></div>`).join("");
     setGrafana(d);
     return;
@@ -1655,7 +1686,7 @@ function renderDetail() {
   const where = progress(d.distance_cm, app.config.track_cm);
   $("#d-mini").innerHTML = [
     ["TIME", clock(d.duration_s), ""], ["DISTANCE", where ? `${where.covered_m.toFixed(1)} m` : "--", ""],
-    ["AVG BPM", num(d.bpm_avg) ? String(Math.round(d.bpm_avg)) : "--", "pink"], ["MAX BPM", num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
+    [`AVG BPM${d.bpm_estimated ? " EST." : ""}`, num(d.bpm_avg) ? String(Math.round(d.bpm_avg)) : "--", "pink"], [`MAX BPM${d.bpm_estimated ? " EST." : ""}`, num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
   ].map(([k, v, c]) => `<div><div class="label">${k}</div><div class="v ${c}">${esc(v)}</div></div>`).join("");
   setGrafana(d);
 }
@@ -1719,7 +1750,7 @@ function renderDanceDetail(d, won, isLast) {
   updatePlayhead();
   $("#d-mini").innerHTML = [
     ["SCORE", num(d.score) ? d.score.toLocaleString("en-US") : "--", "yellow"], ["ACCURACY", percent(stats.accuracy), "green"],
-    ["CALORIES", num(d.calories_kcal) ? `${d.calories_kcal.toFixed(1)} kcal` : "--", "yellow"], ["MAX BPM", num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
+    ["CALORIES", num(d.calories_kcal) ? `${d.calories_kcal.toFixed(1)} kcal` : "--", "yellow"], [`MAX BPM${d.bpm_estimated ? " EST." : ""}`, num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
   ].map(([k, v, c]) => `<div><div class="label">${k}</div><div class="v ${c}">${esc(v)}</div></div>`).join("");
   setGrafana(d);
 }
