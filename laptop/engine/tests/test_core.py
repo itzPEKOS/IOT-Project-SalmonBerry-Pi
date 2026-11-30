@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from engine.core import (AIM, BUTTON, CALIBRATION, CMD, DANCE_POSES, DANCE_TOUCH, DISTANCE, FINISH, HEARTRATE, IMU,
+from engine.core import (AIM, BUTTON, CALIBRATION, CMD, DANCE_POSES, DANCE_POSES_MEDIUM, DANCE_TOUCH, DISTANCE, FINISH, HEARTRATE, IMU,
                          MODE, RESULT, STATE, SUBSCRIPTIONS, VISION, Config, Engine, dance_grade)
 
 START_T = 1795686400.0
@@ -1017,6 +1017,63 @@ def test_dance_grade_and_pose_library_are_reachable():
     used = {t[0] for _, ts, _ in DANCE_POSES for t in ts} | {d[0] for _, _, d in DANCE_POSES if d}
     assert used == {"lh", "rh", "lf", "rf", "lk", "rk", "w", "hd"}
     assert sum(1 for _, _, d in DANCE_POSES if d) >= 14
+
+
+def test_medium_poses_have_more_circles_and_are_reachable():
+    names = [p[0] for p in DANCE_POSES_MEDIUM]
+    assert len(set(names)) == len(names) and len(DANCE_POSES_MEDIUM) >= 40
+    touches = [(n, ts) for n, ts, d in DANCE_POSES_MEDIUM if not d]
+    for name, targets in touches:
+        assert 3 <= len(targets) <= 4, name  # MEDIUM: วงเยอะขึ้น ทุกท่ามี 3-4 วง
+        assert len({p for p, _, _ in targets}) == len(targets), name
+        for part, dx, dy in targets:
+            reasonable(name, part, dx, dy)
+    easy = [len(ts) for _, ts, d in DANCE_POSES if not d]
+    medium = [len(ts) for _, ts in touches]
+    assert sum(medium) / len(medium) > sum(easy) / len(easy) + 0.5
+
+
+MEDIUM_SONG = {"dance_bpm": 134.0, "dance_offset_s": 0.18, "dance_song_s": 60.0,
+               "dance_song_file": "dance_treefarm.mp3", "dance_song_title": "Christmas Tree Farm"}
+
+
+def test_level_from_the_web_picks_the_song_and_the_pose_library():
+    engine, clock, out = make(dance_bpm=116.0, dance_song_file="dance.mp3", dance_song_title="Last Christmas",
+                              dance_levels={"medium": MEDIUM_SONG})
+    engine.message(MODE, {"mode": "dance", "level": "medium"})
+    idle = sent(out, STATE)[-1]
+    assert (idle["level"], idle["song"], idle["song_title"]) == ("medium", "dance_treefarm.mp3", "Christmas Tree Farm")
+    round_id = start(engine, clock, out)
+    run(engine, clock, 5.05)
+    engine.command("start")
+    run(engine, clock, 5.0)
+    assert engine.state == "DANCE" and engine.c.dance_bpm == 134.0 and engine.c.dance_perfect == 0.6
+    body = sent(out, STATE)[-1]
+    assert body["level"] == "medium" and body["bpm"] == 134.0 and body["song"] == "dance_treefarm.mp3"
+    # เพลงเร็วขึ้น = ท่ามากขึ้นในเวลาเท่ากัน: (60 - 0.18) / (60/134) = 133 beat → (133 - 4) / 8 = 16 ท่า
+    assert body["poses_total"] == 16
+    assert engine.poses is DANCE_POSES_MEDIUM
+    run(engine, clock, 2.0)
+    assert engine.pose_n == 1 and engine._pose()[0] == "HANDS UP KNEE R" and len(wanted(sent(out, STATE)[-1])) == 3
+    engine.command("abort")
+    result = sent(out, RESULT)[-1]
+    assert result["level"] == "medium" and result["song_title"] == "Christmas Tree Farm"
+    # เลือก easy กลับ: รอบถัดไปใช้เพลงและคลังท่าเดิม ระดับที่ไม่รู้จักไม่เปลี่ยนอะไร
+    engine.message(MODE, {"mode": "dance", "level": "easy"})
+    engine.message(MODE, {"mode": "dance", "level": "insane"})
+    assert engine.level == "easy" and round_id
+    engine.command("start")  # รอบใหม่ (หลังจบรอบ) ใช้ระดับที่เลือกล่าสุด
+    assert engine.round_level == "easy" and engine.c.dance_song_file == "dance.mp3" and engine.poses is DANCE_POSES
+    assert sent(out, STATE)[-1]["level"] == "easy"
+
+
+def test_other_modes_ignore_the_dance_level():
+    engine, clock, out = make(dance_levels={"medium": MEDIUM_SONG})
+    engine.message(MODE, {"mode": "sniper", "level": "medium"})
+    body = sent(out, STATE)[-1]
+    assert "level" not in body and "song" not in body
+    start(engine, clock, out)
+    assert engine.c.dance_bpm == 0.0
 
 
 def test_beat_synced_poses_start_on_the_beat_and_the_round_lasts_the_song():

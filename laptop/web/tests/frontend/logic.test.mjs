@@ -426,6 +426,10 @@ test("background music follows the screen and pauses on red light", () => {
   // JUST DANCE: นับถอยหลังเงียบ เพลงเริ่มพร้อม GO
   assert.deepEqual(musicFor({ tab: "live", screen: "dance", state: "COUNTDOWN" }), { track: "dance", pause: true });
   assert.deepEqual(musicFor({ tab: "live", screen: "dance", state: "DANCE" }), { track: "dance", pause: false });
+  // เพลงตามระดับที่ engine บอก (EASY / MEDIUM) ชื่อไฟล์แปลก ๆ ไม่เอา
+  assert.deepEqual(musicFor({ tab: "live", screen: "dance", state: "DANCE", song: "dance_treefarm.mp3" }),
+    { track: "song:dance_treefarm.mp3", pause: false });
+  assert.deepEqual(musicFor({ tab: "live", screen: "dance", state: "COUNTDOWN", song: "../x.mp3" }), { track: "dance", pause: true });
 });
 
 test("dance part labels cover knees and head", () => {

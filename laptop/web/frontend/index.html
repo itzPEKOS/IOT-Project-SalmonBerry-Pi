@@ -50,6 +50,16 @@
           <span class="radio" aria-hidden="true"></span>
         </button>
       </div>
+      <!-- JUST DANCE: เลือกระดับ (เพลง) ก่อนเล่น -->
+      <div class="level-picker" id="level-picker" role="radiogroup" aria-label="Difficulty" hidden>
+        <span class="label pink">DIFFICULTY</span>
+        <button class="level-card" data-level="easy" role="radio">
+          <b>EASY</b><span class="lv-song">LAST CHRISTMAS · 116 BPM</span><span class="lv-dots"><i></i><i></i><i class="off"></i><i class="off"></i></span><span class="lv-note">2-3 circles a pose</span>
+        </button>
+        <button class="level-card" data-level="medium" role="radio">
+          <b>MEDIUM</b><span class="lv-song">CHRISTMAS TREE FARM · 134 BPM</span><span class="lv-dots"><i></i><i></i><i></i><i></i></span><span class="lv-note">3-4 circles a pose · faster</span>
+        </button>
+      </div>
       <div class="panel names-panel">
         <!-- red light: ผู้เล่นคนเดียว -->
         <div id="solo-setup" class="name-card yellow">
@@ -179,7 +189,7 @@
       </div>
       <!-- บนซ้าย: ผู้เล่น + ท่าที่เท่าไหร่ -->
       <div class="hud hud-tl dn-player">
-        <div class="dn-who"><span class="label cyan" id="dn-name">PLAYER</span><span class="label">· JUST DANCE</span></div>
+        <div class="dn-who"><span class="label cyan" id="dn-name">PLAYER</span><span class="label" id="dn-game">· JUST DANCE</span></div>
         <span class="dn-tag" id="dn-pose">POSE - / -</span>
         <span class="hud-small" id="dn-pose-name"></span>
       </div>
@@ -314,6 +324,10 @@
             <button class="filter active" data-lb="rlgl">RED LIGHT</button>
             <button class="filter" data-lb="sniper">SNIPER</button>
             <button class="filter" data-lb="dance">JUST DANCE</button>
+          </div>
+          <div class="filters" id="lb-levels" hidden>
+            <button class="filter active" data-lblevel="easy">EASY</button>
+            <button class="filter" data-lblevel="medium">MEDIUM</button>
           </div>
         </div>
         <div class="board-list" id="lb"></div>

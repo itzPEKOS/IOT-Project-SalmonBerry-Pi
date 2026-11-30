@@ -4,6 +4,7 @@
     python simulate.py --rounds 1 --scenario win
     python simulate.py --mode sniper --scenario hits
     python simulate.py --mode dance --scenario mixed   # JUST DANCE: ใช้กติกาจริงของ game engine (engine/core.py)
+    python simulate.py --mode dance --level medium     # JUST DANCE ระดับ MEDIUM (Christmas Tree Farm, วงเยอะขึ้น)
     python simulate.py --backend http://127.0.0.1:8000   # ส่งคลิปทดสอบเข้า backend หลังจบแต่ละรอบ (ต้องมี ffmpeg)
     python simulate.py --fake-backend             # ส่ง summary แทน ใช้เฉพาะตอนไม่ได้เปิด backend
     python simulate.py --via-backend http://127.0.0.1:8000 --mode follow --rounds 5
@@ -120,9 +121,9 @@ class HttpDevices:
 
 
 class Round:
-    def __init__(self, devices, scenario, speed, fake_backend, mode="rlgl"):
+    def __init__(self, devices, scenario, speed, fake_backend, mode="rlgl", level="easy"):
         self.d, self.scenario, self.speed, self.fake_backend = devices, scenario, speed, fake_backend
-        self.mode = mode
+        self.mode, self.level = mode, level
         self.round_id = f"r{time.strftime('%d%H%M%S')}-{uuid.uuid4().hex[:4]}"
         self.limit, self.elapsed, self.distance = 60.0, 0.0, 280.0
         self.state, self.bpm = "IDLE", random.uniform(72, 84)
@@ -254,17 +255,15 @@ class Round:
         from engine.core import DANCE_TOUCH, MODE, Config, Engine
 
         clock = {"t": time.time()}
-        song = {}
-        try:  # ท่าตรงจังหวะเพลงเหมือนเกมจริง (sfx/dance.json) ไม่มีไฟล์ = ใช้เวลาคงที่ 12 ท่า
-            song = json.loads((pathlib.Path(__file__).resolve().parents[2] / "sfx" / "dance.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-        timing = ({"dance_bpm": float(song["bpm"]), "dance_offset_s": float(song.get("offset_s", 0)),
-                   "dance_song_s": float(song.get("duration_s", 60))} if song.get("bpm") else {"dance_poses": 12})
+        from engine.__main__ import Runner
+        # ท่าตรงจังหวะเพลงของแต่ละระดับเหมือนเกมจริง (sfx/dance.json) ไม่มีไฟล์ = ใช้เวลาคงที่ 12 ท่า
+        timing = Runner.song_settings(argparse.Namespace(dance_bpm=None, dance_pose_beats=8))
+        if not timing.get("dance_levels"):
+            timing = {"dance_poses": 12}
         engine = Engine(Config(calib_s=5.0, sensors=(), require=(), **timing),
                         publish=lambda topic, body, qos=0, retain=False: self.d.send("game-01", topic, body, qos, retain),
                         clock=lambda: clock["t"])
-        engine.message(MODE, {"mode": "dance"})
+        engine.message(MODE, {"mode": "dance", "level": self.level})
         engine.command("start")
         self.round_id = str(engine.round_id)
         chance, fastest, slowest = {"great": (0.95, 0.5, 1.4), "mixed": (0.8, 0.7, 2.6), "sloppy": (0.55, 1.0, 3.2)}[self.scenario]
@@ -411,10 +410,11 @@ class Round:
 
 
 def current_web_mode(base_url):
-    """โหมดที่เลือกไว้บนหน้าเว็บ (เหมือน game engine ที่อ่าน rlgl/game/mode)"""
+    """โหมดและระดับ JUST DANCE ที่เลือกไว้บนหน้าเว็บ (เหมือน game engine ที่อ่าน rlgl/game/mode)"""
     import requests
 
-    return requests.get(f"{base_url.rstrip('/')}/api/session", timeout=5).json().get("mode", "rlgl")
+    session = requests.get(f"{base_url.rstrip('/')}/api/session", timeout=5).json()
+    return session.get("mode", "rlgl"), session.get("level", "easy")
 
 
 def main():
@@ -426,6 +426,8 @@ def main():
     parser.add_argument("--mode", choices=["rlgl", "sniper", "dance", "follow"], default="rlgl")
     parser.add_argument("--scenario", default="random",
                         help="rlgl: win camera imu timeout / sniper: win hits timeout / dance: great mixed sloppy / random")
+    parser.add_argument("--level", choices=["easy", "medium"], default="easy",
+                        help="JUST DANCE: easy = Last Christmas, medium = Christmas Tree Farm (วงเยอะขึ้น)")
     parser.add_argument("--speed", type=float, default=1.0, help="2 = ส่งเร็วขึ้นสองเท่า")
     parser.add_argument("--fake-backend", action="store_true")
     parser.add_argument("--backend", help="URL ของ backend เพื่อส่งคลิปทดสอบหลังจบรอบ")
@@ -450,13 +452,14 @@ def main():
         devices = Devices(args.host, args.port, env.get("MQTT_USER", ""), env.get("MQTT_PASSWORD", ""))
     try:
         for number in range(1, args.rounds + 1):
-            mode = current_web_mode(backend) if args.mode == "follow" else args.mode
+            mode, level = current_web_mode(backend) if args.mode == "follow" else (args.mode, args.level)
             choices = SCENARIOS[mode]
             scenario = random.choice(choices) if args.scenario == "random" else args.scenario
             if scenario not in choices:
                 scenario = random.choice(choices)
-            game = Round(devices, scenario, args.speed, args.fake_backend, mode)
-            print(f"รอบ {number}/{args.rounds} {game.round_id} ({mode} {scenario}) ...", flush=True)
+            game = Round(devices, scenario, args.speed, args.fake_backend, mode, level)
+            label = f"{mode} {level}" if mode == "dance" else mode
+            print(f"รอบ {number}/{args.rounds} {game.round_id} ({label} {scenario}) ...", flush=True)
             outcome, reason = game.play()
             print(f"  -> {outcome} ({reason})", flush=True)
             if clips:

@@ -17,7 +17,10 @@ const MUSIC = {
   sniper: ["bgm_christmas_3.mp3"],                         // เกม 2: ตลอดช่วง SNIPER
   dance: ["dance.mp3"],                                    // เกม 3: เพลง 1 นาที ท่าตรงจังหวะ (sfx/dance.json) ไม่วน
 };
-const NO_LOOP = new Set(["dance"]);
+// เพลงของ JUST DANCE มาจาก engine (state.song ตามระดับ EASY / MEDIUM): track "song:<ไฟล์>" ไม่วน และตามเวลาเกม
+const SONG = "song:";
+const filesOf = (track) => MUSIC[track] ?? (track?.startsWith(SONG) ? [track.slice(SONG.length)] : []);
+const synced = (track) => track === "dance" || !!track?.startsWith(SONG);
 const SYNC_TOLERANCE_S = 0.15;
 const MUSIC_VOLUME = 0.35;
 const STORAGE_KEY = "rlgl-sound";
@@ -88,7 +91,9 @@ export class Sound {
       this.index = 0;
       this.music.pause();
       if (track === null) return;
-      this.music.src = BASE + MUSIC[track][0];
+      const files = filesOf(track);
+      if (!files.length) { this.track = null; return; }
+      this.music.src = BASE + files[0];
     }
     if (track === null) return;
     if (pause) {
@@ -104,16 +109,16 @@ export class Sound {
   }
 
   /** เพลงที่ต้องตรงกับเกม (JUST DANCE): ถ้าเวลาเพลงห่างจากเวลาเกมเกิน SYNC_TOLERANCE_S ให้กระโดดไปตรงเวลาเกม */
-  sync(track, seconds) {
-    if (this.track !== track || !Number.isFinite(seconds) || seconds < 0) return;
+  sync(seconds) {
+    if (!synced(this.track) || !Number.isFinite(seconds) || seconds < 0) return;
     const m = this.music;
     if (Number.isFinite(m.duration) && seconds >= m.duration) return;
     if (Math.abs(m.currentTime - seconds) > SYNC_TOLERANCE_S && m.readyState >= 1) m.currentTime = seconds;
   }
 
   next() {
-    if (this.track === null || NO_LOOP.has(this.track)) return;
-    const list = MUSIC[this.track];
+    if (this.track === null || synced(this.track)) return;
+    const list = filesOf(this.track);
     this.index = (this.index + 1) % list.length;
     this.music.src = BASE + list[this.index];
     this.resume();
@@ -122,7 +127,7 @@ export class Sound {
 
 /** เพลงพื้นหลังที่ควรเปิดตามหน้าจอและ state
  * คืน { track, pause } : track = ชื่อเพลง (null = ไม่มีเพลง), pause = หยุดชั่วคราวแต่จำตำแหน่ง */
-export function musicFor({ tab, screen, state }) {
+export function musicFor({ tab, screen, state, song }) {
   if (tab === "board") return { track: "lobby", pause: false };
   if (screen === "setup" || screen === "calibrate") return { track: "lobby", pause: false };
   if (screen === "play") {
@@ -130,6 +135,8 @@ export function musicFor({ tab, screen, state }) {
     return { track: "rlgl", pause: true };  // นับถอยหลัง, เตือน, ไฟแดง: หยุดเพลงไว้
   }
   if (screen === "sniper") return { track: "sniper", pause: state !== "SNIPER" };
-  if (screen === "dance") return { track: "dance", pause: state !== "DANCE" };  // นับถอยหลังเงียบ เริ่มเพลงพร้อม GO
+  // JUST DANCE: เพลงตามระดับที่ engine บอก (state.song) นับถอยหลังเงียบ เริ่มเพลงพร้อม GO
+  const songFile = typeof song === "string" && /^[\w.-]+\.mp3$/.test(song) ? song : null;
+  if (screen === "dance") return { track: songFile ? SONG + songFile : "dance", pause: state !== "DANCE" };
   return { track: null, pause: false };     // หน้าผล: เงียบให้ได้ยินเสียงชนะ/แพ้
 }

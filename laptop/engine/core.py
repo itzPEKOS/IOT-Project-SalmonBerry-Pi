@@ -21,7 +21,7 @@ WIN / GAME_OVER ค้างจนรอบถัดไปเริ่ม ยก
 """
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 STATE = "rlgl/game/state"
 RESULT = "rlgl/game/result"
@@ -40,6 +40,7 @@ STATUS_PREFIX = "rlgl/status/"
 SUBSCRIPTIONS = [MODE, VISION, FINISH, DISTANCE, IMU, HEARTRATE, BUTTON, AIM, DANCE_TOUCH, CMD, STATUS_PREFIX + "+"]
 
 MODES = ("rlgl", "sniper", "dance")
+LEVELS = ("easy", "medium")  # JUST DANCE: ระดับความยาก (เลือกบนหน้าเว็บ ส่งมากับ rlgl/game/mode)
 # สคริปต์บน Pi รายงานสถานะเป็น rlgl/status/pi (pi_client.py) ตาม contract คือ gateway-01 รับทั้งสองชื่อ
 CAMERA_IDS = ("pi", "gateway-01")
 STATION_ID = "station-01"
@@ -114,9 +115,9 @@ _DRAG = [  # (ชื่อท่าด้านขวา, (ส่วนที่
 ]
 
 
-def _build_poses():
+def _build_poses(touch=None):
     poses = []
-    for name, targets, other in _TOUCH:
+    for name, targets, other in (_TOUCH if touch is None else touch):
         poses.append((name, tuple(targets), None))
         if other:
             poses.append((other, _mirror(targets), None))
@@ -128,6 +129,32 @@ def _build_poses():
 
 
 DANCE_POSES = _build_poses()  # index 0 = HANDS UP (ท่าแรกของทุกรอบ)
+
+# ระดับ MEDIUM: ทุกท่าแตะมีวง 3-4 วง (มือ + เท้า / เข่า / เอว / หัวพร้อมกัน) ท่าลากน้อยลง เพลงเร็วขึ้น
+_TOUCH_MEDIUM = [
+    ("HANDS UP KNEE R", (("lh", -0.6, -1.0), ("rh", 0.6, -1.0), ("rk", 0.25, 1.3)), "HANDS UP KNEE L"),
+    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.8, 2.55), ("rf", 0.8, 2.55)), None),
+    ("T-POSE STEP R", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0), ("rf", 0.9, 2.55)), "T-POSE STEP L"),
+    ("SQUAT CLAP", (("w", 0.0, 1.45), ("lh", -0.2, 0.6), ("rh", 0.2, 0.6)), None),
+    ("WIDE SQUAT", (("w", 0.0, 1.4), ("lf", -0.7, 2.6), ("rf", 0.7, 2.6), ("lh", -0.9, 0.9)), None),
+    ("HEAD TILT ARMS R", (("hd", 0.4, -0.4), ("lh", -1.0, -0.6), ("rh", 1.2, 0.3)), "HEAD TILT ARMS L"),
+    ("KNEE TOUCH R", (("rk", 0.25, 1.3), ("lh", 0.15, 1.3), ("rh", 1.1, -0.6)), "KNEE TOUCH L"),
+    ("RUNNING MAN R", (("rk", 0.2, 1.3), ("lh", -0.4, -0.9), ("rh", 0.9, 0.6), ("lf", -0.3, 2.6)), "RUNNING MAN L"),
+    ("DISCO STEP R", (("rh", 0.8, -1.0), ("lh", -0.5, 1.0), ("rf", 0.8, 2.5)), "DISCO STEP L"),
+    ("LEAN REACH R", (("w", 0.45, 1.05), ("lh", -0.1, -1.15), ("rh", 1.25, 0.4)), "LEAN REACH L"),
+    ("ROCK ON R", (("hd", 0.3, -0.45), ("rh", 1.0, -1.0), ("lh", -0.9, 0.3), ("lk", -0.2, 1.35)), "ROCK ON L"),
+    ("SKI R", (("w", 0.3, 1.2), ("lh", 0.2, 0.8), ("rh", 0.9, 0.8), ("rk", 0.3, 1.6)), "SKI L"),
+    ("HIGH KNEE CLAP R", (("rk", 0.15, 1.25), ("lh", 0.0, 1.0), ("rh", 0.3, 1.0)), "HIGH KNEE CLAP L"),
+    ("HEAD BANG", (("hd", 0.0, -0.25), ("lh", -0.9, -0.9), ("rh", 0.9, -0.9)), None),
+    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.8, 2.55)), "STAR L"),
+    ("SIDE KICK R", (("rf", 0.9, 2.2), ("lh", -1.2, -0.2), ("rh", 1.2, -0.2)), "SIDE KICK L"),
+    ("POINT R", (("rh", 1.2, -0.7), ("lh", -0.6, 0.9), ("lf", -0.3, 2.6)), "POINT L"),
+    ("TOUCH KNEES", (("lh", -0.3, 1.7), ("rh", 0.3, 1.7), ("w", 0.0, 1.2)), None),
+]
+DANCE_POSES_MEDIUM = _build_poses(_TOUCH_MEDIUM)  # index 0 = HANDS UP KNEE R
+DANCE_LIBRARY = {"easy": DANCE_POSES, "medium": DANCE_POSES_MEDIUM}
+# กติกาที่ต่างกันของแต่ละระดับ (เพลง / bpm มาจาก sfx/dance.json ผ่าน Config.dance_levels)
+LEVEL_RULES = {"easy": {}, "medium": {"dance_drag_every": 4, "dance_perfect": 0.6}}
 DANCE_POINTS = {"perfect": 300, "good": 100}
 DANCE_PARTIAL = 25  # MISS: ได้คะแนนปลอบใจต่อเป้าที่แตะแล้ว
 
@@ -203,6 +230,10 @@ class Config:
     dance_window_beats: float = 6    # แตะ / ลากได้ใน 6 beat แรกของท่า ที่เหลือโชว์ผล
     dance_drag_lead_beats: float = 2   # ท่าลาก: วงเริ่มโผล่ 2 beat แล้วลูกบอลวิ่ง
     dance_drag_slide_beats: float = 3.5
+    dance_song_file: str = ""        # ไฟล์เพลงใน sfx/ (หน้าเว็บเปิดเพลงนี้)
+    dance_song_title: str = ""
+    # ระดับความยาก → ค่าที่ทับ Config ตอนเริ่มรอบ เช่น {"medium": {"dance_bpm": 133.95, "dance_song_file": ...}}
+    dance_levels: dict = field(default_factory=dict)
 
 
 def _number(value):
@@ -220,12 +251,13 @@ def motion_ratio(payload):
 
 class Engine:
     def __init__(self, config, publish, clock=time.time, rng=None):
-        self.c = config
+        self.base_c = self.c = config
         self.publish = publish  # publish(topic, body, qos=0, retain=False)
         self.clock = clock
         self.rng = rng or random.Random()
         self.devices = {}
         self.mode = "rlgl"  # โหมดที่เลือกบนหน้าเว็บ (rlgl/game/mode) ใช้กับรอบถัดไป
+        self.level = "easy"  # JUST DANCE: ระดับที่เลือกบนหน้าเว็บ ใช้กับรอบถัดไป
         self.state = "IDLE"
         self.round_id = None
         self.last_round_id = 0
@@ -234,6 +266,8 @@ class Engine:
 
     def _clear_round(self):
         self.round_mode = self.mode
+        self.round_level = self.level
+        self.c = self._level_config(self.level) if self.mode == "dance" else self.base_c
         self.started = self.play_t0 = self.phase_end = self.red_t0 = None
         self.ended_elapsed = None
         self.next_state_at = self.next_calibration_at = None
@@ -253,7 +287,7 @@ class Engine:
         self.aim, self.aim_at = None, None
         self.last_dodge = None
         self.dodge_armed = True
-        self.dance_order = []   # ลำดับท่าของรอบ (index ใน DANCE_POSES)
+        self.dance_order = []   # ลำดับท่าของรอบ (index ใน self.poses ตามระดับ)
         self.pose_n = 0         # ท่าที่กำลังเล่น (เริ่ม 1)
         self.pose_phase = None  # "pose" = กำลังแตะ, "gap" = โชว์ผล
         self.pose_t0 = self.pose_end = None
@@ -263,6 +297,17 @@ class Engine:
         self.judged = {"perfect": 0, "good": 0, "miss": 0}
         self.pose_log = []      # [{"n", "t", "pose", "result", "touched", "targets", "time_s", "points"}] ใช้วาด replay
         self.last_judgement = self.last_points = None
+
+    def _level_config(self, level):
+        """Config ของระดับนั้น: กติกาของระดับ (LEVEL_RULES) + เพลงของระดับ (Config.dance_levels)"""
+        known = set(self.base_c.__dataclass_fields__)
+        extra = {**LEVEL_RULES.get(level, {}), **self.base_c.dance_levels.get(level, {})}
+        return replace(self.base_c, **{k: v for k, v in extra.items() if k in known})
+
+    @property
+    def poses(self):
+        """คลังท่าของรอบนี้ (ตามระดับ)"""
+        return DANCE_LIBRARY.get(self.round_level, DANCE_POSES)
 
     def _clear_sensor_counts(self):
         self.bpm_rest = []
@@ -278,6 +323,10 @@ class Engine:
         elif topic == MODE:
             if payload.get("mode") in MODES:
                 self.mode = payload["mode"]
+            if payload.get("level") in LEVELS:
+                self.level = payload["level"]
+            if self.state in ("IDLE", "WIN", "GAME_OVER", "CALIBRATE_FAILED"):
+                self._send_state()  # หน้าเว็บเห็นระดับ / เพลงที่เลือกทันที
         elif topic == BUTTON:
             if payload.get("pressed"):
                 self.command("start")
@@ -418,7 +467,7 @@ class Engine:
         n = self.pose_n if n is None else n
         if not 1 <= n <= len(self.dance_order):
             return None
-        return DANCE_POSES[self.dance_order[n - 1]]
+        return self.poses[self.dance_order[n - 1]]
 
     # ---- จังหวะเพลง ----
     def _synced(self):
@@ -450,13 +499,14 @@ class Engine:
 
     def _dance_begin(self, now):
         count = self._pose_count()
-        drags = [i for i, pose in enumerate(DANCE_POSES) if pose[2]]
-        touches = [i for i, pose in enumerate(DANCE_POSES) if not pose[2]]
+        library = self.poses
+        drags = [i for i, pose in enumerate(library) if pose[2]]
+        touches = [i for i, pose in enumerate(library) if not pose[2]]
         every = max(0, int(self.c.dance_drag_every))
         order = [0]  # ท่าแรกง่าย ๆ: ยกมือสองข้าง
         while len(order) < count:
             # ท่าลากราว 1 ใน dance_drag_every ท่า (สุ่มตำแหน่ง แต่ไม่ติดกัน) ที่เหลือเป็นท่าแตะ
-            drag = every and drags and not DANCE_POSES[order[-1]][2] and self.rng.random() < 1 / every
+            drag = every and drags and not library[order[-1]][2] and self.rng.random() < 1 / every
             pool = drags if drag else touches
             options = [i for i in pool if i != order[-1]] or pool
             order.append(self.rng.choice(options))
@@ -584,7 +634,7 @@ class Engine:
             beats = self.c.dance_intro_beats + self._pose_count() * self.c.dance_pose_beats
             return round(self.c.dance_offset_s + beats * self._beat(), 1)
         if self.dance_order:
-            return round(sum(self._pose_window(DANCE_POSES[i]) + self.c.dance_gap_s for i in self.dance_order), 1)
+            return round(sum(self._pose_window(self.poses[i]) + self.c.dance_gap_s for i in self.dance_order), 1)
         return max(1, int(self.c.dance_poses)) * (self.c.dance_pose_s + self.c.dance_gap_s)
 
     # ---------- เช็ก sensor ----------
@@ -820,6 +870,10 @@ class Engine:
             if self.shot_log:
                 body["last_shot_t"] = self.shot_log[-1]["t"]
             body.update(lock_limit_s=self.c.lock_limit_s, fire_cooldown_s=self.c.fire_cooldown_s)
+        if body["mode"] == "dance":  # ระดับ + เพลงของรอบนี้ (ยังไม่เริ่มรอบ = ที่เลือกไว้สำหรับรอบถัดไป)
+            level = self.round_level if self.round_id else self.level
+            c = self.c if self.round_id else self._level_config(level)
+            body.update(level=level, song=c.dance_song_file, song_title=c.dance_song_title)
         if self.round_id and self.round_mode == "dance":
             body.update(self._dance_fields(now))
         if self.state == "COUNTDOWN":
@@ -892,6 +946,7 @@ class Engine:
                 body["caught_score_ratio"] = body["score"] = round(score, 2)
         if self.round_mode == "dance":
             done = len(self.pose_log)
+            body.update(level=self.round_level, song_title=self.c.dance_song_title)
             body.update(score=self.score, perfect=self.judged["perfect"], good=self.judged["good"],
                         misses=self.judged["miss"], max_combo=self.max_combo, poses=done,
                         poses_total=self._pose_count(), limit_s=self._dance_limit(),

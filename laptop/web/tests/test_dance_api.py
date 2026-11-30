@@ -77,3 +77,35 @@ def test_bad_pose_logs_are_not_stored():
                                                            '"time_s":null,"points":0}]')
     drag = clean_pose_log([{"t": 5, "result": "good", "kind": "drag", "part": "w", "follow": 1.7, "points": 100}])
     assert '"kind":"drag","part":"w","follow":1.0' in drag
+
+
+def test_the_level_is_sent_to_the_engine_and_remembered(tmp_path):
+    client, recorder = make(tmp_path)
+    with client:
+        body = client.post("/api/mode", json={"mode": "dance", "level": "medium"}).json()
+        assert (body["mode"], body["level"]) == ("dance", "medium")
+        assert recorder.of("rlgl/game/mode")[-1][1]["level"] == "medium"
+        # เปลี่ยนโหมดโดยไม่บอกระดับ: ระดับเดิมยังอยู่
+        assert client.post("/api/mode", json={"mode": "sniper"}).json()["level"] == "medium"
+        assert client.post("/api/mode", json={"mode": "dance", "level": "insane"}).status_code == 422
+
+
+def test_easy_and_medium_have_separate_leaderboards(tmp_path):
+    client, _ = make(tmp_path)
+    with client:
+        dance(client, "d1", 900, "berry")                    # engine รุ่นเก่า: ไม่มี level = easy
+        dance(client, "d2", 3000, "salmon", level="medium")
+        dance(client, "d3", 1200, "berry", level="easy")
+        dance(client, "d4", 2000, "berry", level="medium")
+        easy = client.get("/api/leaderboard?mode=dance").json()["entries"]
+        medium = client.get("/api/leaderboard?mode=dance&level=medium").json()["entries"]
+        assert [(e["player"], e["score"]) for e in easy] == [("BERRY", 1200)]
+        assert [(e["player"], e["score"]) for e in medium] == [("SALMON", 3000), ("BERRY", 2000)]
+        assert detail(client, "d4").json()["level"] == "medium" and detail(client, "d1").json()["level"] == "easy"
+        # SALMON's 3000 on MEDIUM does not beat BERRY's EASY record
+        assert detail(client, "d3").json()["standing"]["new_record"]
+        assert detail(client, "d4").json()["standing"] == {"rank": 2, "personal_best": True, "new_record": False,
+                                                           "beaten": None}
+        assert client.get("/api/players/BERRY?mode=dance&level=medium").json()["best_score"] == 2000
+        assert client.get("/api/players/BERRY?mode=dance").json()["best_score"] == 1200
+        assert client.get("/api/rounds?mode=rlgl").json()["total"] == 0
