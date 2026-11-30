@@ -93,6 +93,7 @@
     <!-- 2) calibrate -->
     <section id="v-calibrate" class="view" hidden>
       <div class="stepper" data-stepper="2"></div>
+      <div><button class="link" id="cal-back">◀ CHANGE GAME</button></div>
       <div class="cam-grid">
         <div class="panel cam-panel">
           <div class="panel-head"><span class="label">STAND STILL · WHOLE BODY IN VIEW</span><span class="label red">PI 5 CAMERA · LIVE</span></div>
@@ -154,10 +155,11 @@
         <div class="hud-time" id="sn-time">--:--</div>
         <div class="segbar" id="sn-timebar"></div>
       </div>
-      <!-- บนขวา: เลือด (ชีวิตของ runner) -->
+      <!-- บนขวา: เลือด (ชีวิตของ runner) + ปุ่มยกเลิกรอบ -->
       <div class="hud hud-tr">
         <div class="hud-hearts" id="sn-lives"></div>
         <div class="label red" id="sn-hits">0 HITS TAKEN</div>
+        <div class="ops" data-ops></div>
       </div>
       <!-- ใต้เวลา: ข้อความเตือนใหญ่ -->
       <div class="hud hud-alert green" id="sn-alert"><span id="sn-alert-title">SAFE</span><small id="sn-alert-text"></small></div>
@@ -297,6 +299,7 @@
   <!-- ===================== SCOREBOARD ===================== -->
   <main id="board" class="view" hidden>
     <div class="subtabs">
+      <button class="btn primary board-back" id="board-back">◀ BACK TO GAME</button>
       <button class="subtab active" data-sub="overview">OVERVIEW</button>
       <button class="subtab" data-sub="history">ROUND HISTORY</button>
       <button class="subtab" data-sub="detail" id="sub-detail">LAST ROUND</button>

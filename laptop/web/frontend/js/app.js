@@ -510,7 +510,15 @@ async function swapRoles() {
 }
 
 async function chooseMode(mode) {
-  try { app.session = await post("/api/mode", { mode }); setupMsg = ""; } catch (error) { setupMsg = error.message; }
+  try {
+    app.session = await post("/api/mode", { mode });
+    setupMsg = "";
+  } catch (error) {
+    // backend รุ่นเก่า (ยังไม่ได้รีสตาร์ตหลังอัปเดตโค้ด) ไม่รู้จักโหมดใหม่ → ตอบ 422 แล้วโหมดเด้งกลับ
+    setupMsg = error.message === "HTTP 422" || /mode/i.test(error.message)
+      ? `This backend does not know ${mode === "dance" ? "JUST DANCE" : mode} yet · restart the backend and the game engine, then press Ctrl+F5`
+      : `Could not switch game: ${error.message}`;
+  }
   lastSetupKey = "";
   schedule();
 }
@@ -618,6 +626,25 @@ function renderCalibrate() {
     box.className = "cal-status";
     box.innerHTML = "<b>CHECKING SENSORS…</b><span>Stand still with your whole body in view</span>";
   }
+  // เลือก JUST DANCE แล้วแต่ game engine เริ่มรอบเป็นโหมดอื่น = engine ยังเป็นโค้ดเก่า (ไม่รู้จักโหมดนี้)
+  const picked = app.session.mode;
+  if (picked && state.mode && picked !== state.mode) {
+    box.className = "cal-status bad";
+    box.innerHTML = `<b>THE GAME ENGINE STARTED ${esc(MODE_NAME[state.mode] ?? state.mode)}</b><span>You picked ${esc(MODE_NAME[picked] ?? picked)} ·
+      press ◀ CHANGE GAME, restart the game engine (python -m engine) so it knows this game, then try again</span>`;
+  }
+}
+
+const MODE_NAME = { rlgl: "RED LIGHT GREEN LIGHT", sniper: "SNIPER", dance: "JUST DANCE" };
+
+/** กลับไปหน้าเลือกเกม: ถ้ามีรอบค้างอยู่ (calibrate / พร้อมเล่น) ยกเลิกรอบก่อน */
+async function backToSetup() {
+  const state = app.latest[T.state]?.state;
+  if (state && BUSY.includes(state)) await sendCmd("abort");
+  app.dismissed = currentRoundId();
+  lastSetupKey = "";
+  setTab("live");
+  schedule();
 }
 
 // นับถอยหลังทับหน้าเกม: animation → 3, 2, 1 → GO!
@@ -935,6 +962,14 @@ function renderDance() {
     left = poseLeft(state, app.stateAt ?? now, now);
     title = wanted.length ? `TOUCH ALL ${wanted.length}!` : "DANCE!";
     text = `${touched.length} / ${wanted.length} touched · ${left.toFixed(1)} s left`;
+  }
+  // ไม่มีข้อความ rlgl/dance/touch จาก Pi ในรอบนี้ = Pi ยังรัน pi_client.py รุ่นที่ไม่มี JUST DANCE (หรือไม่ได้รัน)
+  const piMsg = app.latest[T.dance];
+  const piOk = piMsg && piMsg.round_id === state.round_id && now - (app.danceAt ?? 0) < 2000;
+  if (state.state === "DANCE" && !judged && !piOk && now - (app.goAt ?? now) > 1500) {
+    cls = "grey";
+    title = "NO TARGETS FROM THE PI";
+    text = "The Pi is not sending rlgl/dance/touch · copy the new pi_client.py to the Pi and restart it";
   }
   alert.className = `hud hud-alert dn-alert ${cls}`;
   $("#dn-alert-title").textContent = title;
@@ -1719,6 +1754,8 @@ function bindEvents() {
   $("#duel-replay").addEventListener("click", () => { const id = currentRoundId(); if (id) { setTab("board"); openDetail(id); } });
 
   $("#res-again").addEventListener("click", () => { app.dismissed = currentRoundId(); lastSetupKey = ""; schedule(); });
+  $("#cal-back").addEventListener("click", backToSetup);
+  $("#board-back").addEventListener("click", () => setTab("live"));
   $("#dr-again").addEventListener("click", () => { app.dismissed = currentRoundId(); lastSetupKey = ""; schedule(); });
   $("#dr-board").addEventListener("click", () => { app.board.lbMode = "dance"; setTab("board"); setSub("overview"); });
   $("#dr-replay").addEventListener("click", () => { const id = currentRoundId(); if (id) { setTab("board"); openDetail(id); } });

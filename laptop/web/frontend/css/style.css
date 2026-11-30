@@ -708,3 +708,8 @@ table.history td.cause.lose { color: var(--red); }
 .dn-alert { left: 20px; top: 150px; transform: none; align-items: flex-start; text-align: left; min-width: 0; width: min(380px, 30vw); }
 .dn-alert span { font-size: clamp(16px, 1.7vw, 24px); line-height: 1.3; }
 .dn-alert small { font-size: 15px; }
+
+/* ปุ่มกลับไปหน้าเกม */
+.board-back { margin-right: 8px; }
+.hud-tr .ops { margin: 6px 0 0; justify-content: flex-end; }
+.hud-tr .ops .hint { display: none; }
