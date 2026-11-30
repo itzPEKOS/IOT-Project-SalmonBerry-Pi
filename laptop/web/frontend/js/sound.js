@@ -26,6 +26,7 @@ const SYNC_TOLERANCE_S = 0.3;
 const MUSIC_VOLUME = 0.35;
 // จอผู้เล่นกับจอคนดูจำการเปิด/ปิดเสียงแยกกัน: เปิดเสียงบนจอคนดูในเครื่องเดียวกันแล้วจอผู้เล่นจะไม่มีเพลงซ้อนสองชุด
 const STORAGE_KEY = { display: "rlgl-sound", viewer: "rlgl-sound-viewer" };
+const CHANNEL = "rlgl-sound-owner";
 
 export class Sound {
   constructor({ enabled = true, role = "display" } = {}) {
@@ -36,6 +37,16 @@ export class Sound {
     this.unlocked = false;
     this.effects = {};
     this.playing = new Set();  // เสียงสั้นที่กำลังดังอยู่ (ไว้หยุดกลางคัน เช่นตัดเสียง GO ตอนเพลงเต้นเริ่ม)
+    // เปิดหน้าเว็บหลายแท็บใน browser เดียวกัน (run.cmd เปิดแท็บใหม่ทุกครั้ง แท็บเก่าต่อใหม่เอง) เพลงจะดังซ้อนกันทุกแท็บ
+    // จึงให้ดังแท็บเดียว: แท็บที่ผู้ใช้คลิกล่าสุดเป็นเจ้าของเสียง แท็บอื่นเงียบ (silenced) จนกว่าเจ้าของจะปิดแท็บหรือปิดเสียง
+    this.id = Math.random().toString(36).slice(2);
+    this.silenced = false;
+    this.onchange = null;      // เรียกเมื่อ silenced เปลี่ยน (ให้หน้าเว็บวาดปุ่มเสียงใหม่)
+    try {
+      this.channel = new BroadcastChannel(CHANNEL);
+      this.channel.onmessage = (e) => this.onPeer(e.data);
+      addEventListener("pagehide", () => this.release());
+    } catch { this.channel = null; }
     this.track = null;   // ชื่อเพลงที่ควรเล่นตอนนี้ (null = เงียบ)
     this.index = 0;      // ไฟล์ที่เท่าไรในรายการของเพลงนั้น
     this.music = new Audio();
@@ -45,8 +56,9 @@ export class Sound {
     this.timers = new Set();
   }
 
-  /** เรียกตอนผู้ใช้คลิก/กดปุ่มครั้งแรก */
+  /** เรียกทุกครั้งที่ผู้ใช้คลิก/กดปุ่มในแท็บนี้: ครั้งแรกปลดล็อกเสียง และแท็บนี้กลายเป็นแท็บเดียวที่มีเสียง */
   unlock() {
+    if (this.enabled) this.claim();
     if (this.unlocked) return;
     this.unlocked = true;
     for (const [name, e] of Object.entries(EFFECTS)) {
@@ -60,17 +72,54 @@ export class Sound {
   setEnabled(on) {
     this.enabled = on;
     try { localStorage.setItem(this.storageKey, on ? "on" : "off"); } catch { /* ไม่จำก็ได้ */ }
-    if (on) this.resume();  // ถ้าตอนนี้ควรหยุดอยู่ (ไฟแดง) render ถัดไปจะหยุดให้เอง
-    else {
-      this.music.pause();
-      this.cancelScheduled();
-      this.stop();
+    if (on) {
+      this.claim();
+      this.resume();  // ถ้าตอนนี้ควรหยุดอยู่ (ไฟแดง) render ถัดไปจะหยุดให้เอง
+    } else {
+      this.quiet();
+      this.release();
     }
+  }
+
+  quiet() {
+    this.music.pause();
+    this.cancelScheduled();
+    this.stop();
+  }
+
+  /** แท็บนี้เป็นเจ้าของเสียง: บอกแท็บอื่นให้เงียบ */
+  claim() {
+    this.setSilenced(false);
+    this.channel?.postMessage({ type: "claim", id: this.id });
+  }
+
+  /** เลิกเป็นเจ้าของ (ปิดแท็บ / ปิดเสียง): แท็บอื่นกลับมามีเสียงได้ */
+  release() {
+    if (!this.silenced) this.channel?.postMessage({ type: "release", id: this.id });
+  }
+
+  onPeer(msg) {
+    if (!msg || msg.id === this.id) return;
+    if (msg.type === "claim") {
+      this.owner = msg.id;
+      this.setSilenced(true);
+      this.quiet();
+    } else if (msg.type === "release" && msg.id === this.owner) {
+      this.owner = null;
+      this.setSilenced(false);
+      this.resume();
+    }
+  }
+
+  setSilenced(on) {
+    if (this.silenced === on) return;
+    this.silenced = on;
+    this.onchange?.();
   }
 
   /** เล่นเสียงสั้น (เล่นซ้อนกันได้ เช่นยิงรัว) */
   play(name, delayMs = 0) {
-    if (!this.enabled || !this.unlocked || !EFFECTS[name]) return;
+    if (!this.enabled || !this.unlocked || this.silenced || !EFFECTS[name]) return;
     if (delayMs > 0) {
       const timer = setTimeout(() => { this.timers.delete(timer); this.play(name); }, delayMs);
       this.timers.add(timer);
@@ -121,7 +170,9 @@ export class Sound {
   }
 
   resume() {
-    if (!this.enabled || !this.unlocked || this.track === null) return;
+    if (!this.enabled || !this.unlocked || this.silenced || this.track === null) return;
+    // เพลงเต้น (ไม่วน) จบแล้วแต่รอบยังเป็น DANCE อยู่: อย่าเริ่มเพลงใหม่จากต้น
+    if (synced(this.track) && this.music.ended) return;
     this.music.play().catch(() => {});
   }
 

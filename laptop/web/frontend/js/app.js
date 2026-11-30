@@ -248,9 +248,10 @@ function render() {
 
 function renderSoundButton() {
   const button = $("#sound-toggle");
-  const text = sound.enabled ? "♪ SOUND ON" : "♪ SOUND OFF";
+  // เปิดหลายแท็บ: เสียงดังแค่แท็บที่คลิกล่าสุด แท็บอื่นบอกว่าเสียงอยู่อีกแท็บ (คลิกที่หน้านี้เพื่อย้ายเสียงมา)
+  const text = !sound.enabled ? "♪ SOUND OFF" : sound.silenced ? "♪ SOUND IN OTHER TAB" : "♪ SOUND ON";
   if (button.textContent !== text) button.textContent = text;
-  button.classList.toggle("off", !sound.enabled);
+  button.classList.toggle("off", !sound.enabled || sound.silenced);
 }
 
 function deviceStatus(id) {
@@ -1733,9 +1734,17 @@ function setGrafana(d) {
 // ---------------------------------------------------------------- events
 function bindEvents() {
   // เสียง: browser ให้เล่นได้หลังผู้ใช้คลิกหรือกดปุ่มครั้งแรก, ปุ่มทุกปุ่มมีเสียงคลิก
-  for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => sound.unlock(), true);
+  let tookSound = false;  // คลิกนี้ดึงเสียงกลับมาจากแท็บอื่น (ปุ่ม SOUND IN OTHER TAB = ย้ายเสียงมา ไม่ใช่ปิดเสียง)
+  for (const type of ["pointerdown", "keydown"]) {
+    document.addEventListener(type, () => { tookSound = sound.silenced; sound.unlock(); }, true);
+  }
+  sound.onchange = schedule;  // แท็บอื่นเอาเสียงไป / คืนเสียง: วาดปุ่มเสียงใหม่
   document.addEventListener("click", (e) => { if (e.target.closest("button:not(:disabled)")) sound.play("click"); }, true);
-  $("#sound-toggle").addEventListener("click", () => { sound.setEnabled(!sound.enabled); schedule(); });
+  $("#sound-toggle").addEventListener("click", () => {
+    if (!tookSound) sound.setEnabled(!sound.enabled);
+    tookSound = false;
+    schedule();
+  });
   // จอ sniper เต็มหน้าต่างอยู่แล้ว ดับเบิลคลิกที่ภาพ = เต็มจอจริง (ซ่อนแถบ browser) กด Esc หรือดับเบิลคลิกอีกครั้งเพื่อออก
   for (const id of ["#v-sniper", "#v-dance"]) {
     $(id).addEventListener("dblclick", () => {
