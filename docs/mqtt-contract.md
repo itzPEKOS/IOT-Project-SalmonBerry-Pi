@@ -62,7 +62,7 @@ backend ตั้ง LWT ให้ `backend-01` เท่านั้น game en
 
 | Topic | ผู้ส่ง | QoS / retain | field |
 |---|---|---|---|
-| `rlgl/game/mode` | backend | 1 / retain | `mode` = `rlgl`, `sniper` หรือ `dance` (เลือกจากหน้าเว็บ), `level` = `easy` / `medium` (ระดับของ JUST DANCE) game engine อ่านค่านี้ก่อนเริ่มรอบ |
+| `rlgl/game/mode` | backend | 1 / retain | `mode` = `rlgl`, `sniper` หรือ `dance` (เลือกจากหน้าเว็บ), `level` = `easy` / `medium` / `hard` (ระดับของ JUST DANCE) game engine อ่านค่านี้ก่อนเริ่มรอบ |
 | `rlgl/game/state` | game | 1 / retain | เพิ่ม `mode` ทุกโหมด, state ระหว่างเล่น sniper คือ `SNIPER` และเพิ่ม `lives`, `hits`, `dodges`, `shots` (ยิงไปกี่นัด), `misses`, `last_shot` (`hit` / `miss`), `last_shot_t` (วินาทีจากเริ่มเล่น), `lock_limit_s` (0.5), `fire_cooldown_s` (0.5) ส่งทันทีเมื่อยิง ทุกโหมดมี `limit_s` (เวลาเต็มของรอบ: red light 30, sniper 60) |
 | `rlgl/station/button` / `rlgl/cmd/game` | ESP / backend | 1 | ระหว่าง `SNIPER` ปุ่ม joystick = ยิง (`rlgl/cmd/game` `{"cmd": "fire"}` ก็ได้, บน engine กด `f`) |
 | `rlgl/sniper/aim` | vision (`pi/pi_client.py`) | 0 | `round_id`, `in_box` (1/0 = crosshair กลางภาพแตะตัวผู้เล่นอยู่), `lock_s` (นับต่อเนื่องระหว่างแตะตัว), `lock_limit_s` (ค่าของ Pi `--lock-limit` ค่าเริ่มต้น 0.5 ใช้วาดคลิปเท่านั้น), `offset_px` (อีกกี่ px ถึงแตะตัว), `part` (`head`, `torso`, `left_arm`, `right_arm`, `left_leg`, `right_leg` = ส่วนที่แตะ / ใกล้ที่สุด) ส่ง 10 ครั้ง/วินาทีระหว่าง `SNIPER` และส่งทันทีเมื่อแตะ/หลุด เพิ่ม `player_seen` (1/0), `locked` (1 = ครบเวลาแล้ว), `x`, `y` (จุดกลางลำตัวในภาพ 0-1), `mode` (`body`), `hit_margin` (0.15), `margin_px`, `dist_px` · Pi ที่รัน `--aim-mode box` (แบบเดิม) ส่ง `box_w`, `box_h` แทน `hit_margin` **ไม่ส่ง `event: hit`** เพื่อไม่ให้ engine นับซ้ำ |
@@ -80,7 +80,7 @@ backend ตั้ง LWT ให้ `backend-01` เท่านั้น game en
 
 ## โหมด JUST DANCE (`mode` = `dance`, ผู้เล่นคนเดียว)
 
-**ระดับ** (เลือกบนหน้าเว็บก่อนเล่น, `level` ใน `rlgl/game/mode`): `easy` = เพลง Last Christmas (`sfx/dance.mp3`, 116 BPM) ท่าละ 2-4 วง · `medium` = เพลง Christmas Tree Farm (`sfx/dance_treefarm.mp3`, 134 BPM, บีตแรกที่ 0.18 วินาที) ทุกท่าแตะมี 3-4 วง (มือ + เท้า / เข่า / เอว / หัวพร้อมกัน, คลัง 47 ท่า) ท่าลากราว 1 ใน 4 ท่า PERFECT ถ้าครบภายใน 60% ของเวลาแตะ เพลงและ bpm ของแต่ละระดับอยู่ใน `sfx/dance.json` (`levels`) ซึ่ง engine อ่านเอง อันดับคะแนนแยกตามระดับ
+**ระดับ** (เลือกบนหน้าเว็บก่อนเล่น, `level` ใน `rlgl/game/mode`): `easy` = เพลง Last Christmas (`sfx/dance.mp3`, 116 BPM) ท่าละ 2-4 วง · `medium` = เพลง Christmas Tree Farm (`sfx/dance_treefarm.mp3`, 134 BPM, บีตแรกที่ 0.18 วินาที) ทุกท่าแตะมี 3-4 วง (มือ + เท้า / เข่า / เอว / หัวพร้อมกัน, คลัง 47 ท่า) ท่าลากราว 1 ใน 4 ท่า PERFECT ถ้าครบภายใน 60% ของเวลาแตะ · `hard` = เพลง A Nonsense Christmas (`sfx/dance_nonsense.mp3`, 139 BPM) ทุกท่าแตะมี 4 วง ท่าละ 6 บีต แตะ / ลากได้ 5 บีต (≈ 2.2 วินาที → 22 ท่า/นาที, ไม่ขึ้นกับ `--dance-pose-beats`) ท่าลากราว 1 ใน 3 ท่า · ทุกระดับ วงในท่าเดียวกันห่างกันอย่างน้อย 0.7 ความยาวลำตัว (engine) และ Pi ดันวงที่ชิดกันเกิน 2.6 เท่าของรัศมีให้ห่างออก (เช่นตอนตัวผู้เล่นอยู่ขอบภาพแล้ววงโดนบีบเข้าขอบ) เพลงและ bpm ของแต่ละระดับอยู่ใน `sfx/dance.json` (`levels`) ซึ่ง engine อ่านเอง อันดับคะแนนแยกตามระดับ
 
 ท่าตรงจังหวะเพลง (1 นาที): นับ 4 บีตแรกให้ฟังจังหวะ แล้วท่าละ 8 บีต (`--dance-pose-beats`; EASY ≈ 4.1 วินาที → 14 ท่า, MEDIUM ≈ 3.6 วินาที → 16 ท่า) ทุกท่าเริ่มตรงบีต แตะ/ลากได้ 6 บีตแรก (`pose_s`) อีก 2 บีตโชว์ผล รอบจบตอนเพลงจบ ถ้าไม่มี `dance.json` หรือ `--dance-bpm 0` ใช้แบบเดิม: 16 ท่า (`--dance-poses`) ท่าละ 3 วินาที (`--dance-pose`) พัก 0.8 วินาที
 

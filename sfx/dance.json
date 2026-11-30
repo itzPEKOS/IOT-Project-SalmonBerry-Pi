@@ -3,6 +3,9 @@
     "easy": {"file": "dance.mp3", "title": "Last Christmas", "bpm": 116.01, "offset_s": 0.0, "duration_s": 60.0,
              "source": "Taylor Swift- Last Christmas (Lyrics) - BbbradiCP.mp3 from 0.335 s"},
     "medium": {"file": "dance_treefarm.mp3", "title": "Christmas Tree Farm", "bpm": 133.95, "offset_s": 0.18,
-               "duration_s": 60.0, "source": "Taylor Swift - Christmas Tree Farm - Taylor Swift.mp3 from 28.55 s"}
+               "duration_s": 60.0, "source": "Taylor Swift - Christmas Tree Farm - Taylor Swift.mp3 from 28.55 s"},
+    "hard": {"file": "dance_nonsense.mp3", "title": "A Nonsense Christmas", "bpm": 138.97, "offset_s": 0.03,
+             "duration_s": 60.0,
+             "source": "Sabrina Carpenter - A Nonsense Christmas (Lyric Video) - SabrinaCarpenterVEVO.mp3 from 48.25 s"}
   }
 }

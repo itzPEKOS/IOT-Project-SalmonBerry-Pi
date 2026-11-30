@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from engine.core import (AIM, BUTTON, CALIBRATION, CMD, DANCE_POSES, DANCE_POSES_MEDIUM, DANCE_TOUCH, DISTANCE, FINISH, HEARTRATE, IMU,
+from engine.core import (AIM, BUTTON, CALIBRATION, CMD, DANCE_LIBRARY, DANCE_MIN_GAP, DANCE_POSES, DANCE_POSES_HARD, DANCE_POSES_MEDIUM, DANCE_TOUCH, DISTANCE, FINISH, HEARTRATE, IMU,
                          MODE, RESULT, STATE, SUBSCRIPTIONS, VISION, Config, Engine, dance_grade)
 
 START_T = 1795686400.0
@@ -1065,6 +1065,52 @@ def test_level_from_the_web_picks_the_song_and_the_pose_library():
     engine.command("start")  # รอบใหม่ (หลังจบรอบ) ใช้ระดับที่เลือกล่าสุด
     assert engine.round_level == "easy" and engine.c.dance_song_file == "dance.mp3" and engine.poses is DANCE_POSES
     assert sent(out, STATE)[-1]["level"] == "easy"
+
+
+def test_circles_in_one_pose_are_never_close_together():
+    import itertools
+    import math
+    for level, library in DANCE_LIBRARY.items():
+        for name, targets, drag in library:
+            for (pa, xa, ya), (pb, xb, yb) in itertools.combinations(targets, 2):
+                gap = math.hypot(xa - xb, ya - yb)
+                assert gap >= DANCE_MIN_GAP, (level, name, pa, pb, round(gap, 2))
+    assert DANCE_MIN_GAP > 2 * 0.22  # วงรัศมี 0.22 ไม่ทับกัน
+
+
+def test_hard_poses_have_four_circles_and_are_reachable():
+    names = [p[0] for p in DANCE_POSES_HARD]
+    assert len(set(names)) == len(names) and len(DANCE_POSES_HARD) >= 40
+    for name, targets, drag in DANCE_POSES_HARD:
+        if drag:
+            continue
+        assert len(targets) == 4 and len({p for p, _, _ in targets}) == 4, name
+        for part, dx, dy in targets:
+            reasonable(name, part, dx, dy)
+
+
+HARD_SONG = {"dance_bpm": 139.0, "dance_offset_s": 0.03, "dance_song_s": 60.0,
+             "dance_song_file": "dance_nonsense.mp3", "dance_song_title": "A Nonsense Christmas"}
+
+
+def test_hard_level_is_faster_with_more_poses_and_drags_still_fit():
+    engine, clock, out = make(dance_bpm=116.0, dance_levels={"medium": MEDIUM_SONG, "hard": HARD_SONG})
+    engine.message(MODE, {"mode": "dance", "level": "hard"})
+    start(engine, clock, out)
+    run(engine, clock, 5.05)
+    engine.command("start")
+    run(engine, clock, 5.0)
+    c = engine.c
+    assert engine.state == "DANCE" and engine.poses is DANCE_POSES_HARD and c.dance_song_file == "dance_nonsense.mp3"
+    beat = 60 / 139.0
+    # ท่าละ 6 บีต: (60 - 0.03) / beat ≈ 138.9 บีต → (138.9 - 4) / 6 = 22 ท่า (EASY 14, MEDIUM 16)
+    body = sent(out, STATE)[-1]
+    assert body["poses_total"] == 22 and body["level"] == "hard"
+    assert abs(body["pose_s"] - round(5 * beat, 2)) < 0.02
+    # ท่าลาก: ลูกบอลไปจนสุดเส้น + เวลาเผื่อ ต้องจบก่อนหมดเวลาแตะ
+    assert engine._drag_lead() + engine._drag_slide() + c.dance_drag_grace_s <= engine._pose_window()
+    run(engine, clock, 2.0)
+    assert engine.pose_n == 1 and engine._pose()[0] == "BIG X" and len(wanted(sent(out, STATE)[-1])) == 4
 
 
 def test_other_modes_ignore_the_dance_level():

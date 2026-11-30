@@ -426,8 +426,8 @@ def main():
     parser.add_argument("--mode", choices=["rlgl", "sniper", "dance", "follow"], default="rlgl")
     parser.add_argument("--scenario", default="random",
                         help="rlgl: win camera imu timeout / sniper: win hits timeout / dance: great mixed sloppy / random")
-    parser.add_argument("--level", choices=["easy", "medium"], default="easy",
-                        help="JUST DANCE: easy = Last Christmas, medium = Christmas Tree Farm (วงเยอะขึ้น)")
+    parser.add_argument("--level", choices=["easy", "medium", "hard"], default="easy",
+                        help="JUST DANCE: easy = Last Christmas, medium = Christmas Tree Farm (วงเยอะขึ้น), hard = A Nonsense Christmas (4 วง เร็วขึ้น)")
     parser.add_argument("--speed", type=float, default=1.0, help="2 = ส่งเร็วขึ้นสองเท่า")
     parser.add_argument("--fake-backend", action="store_true")
     parser.add_argument("--backend", help="URL ของ backend เพื่อส่งคลิปทดสอบหลังจบรอบ")

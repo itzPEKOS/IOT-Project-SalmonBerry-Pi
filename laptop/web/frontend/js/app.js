@@ -684,7 +684,7 @@ function renderCalibrate() {
 }
 
 const MODE_NAME = { rlgl: "RED LIGHT GREEN LIGHT", sniper: "SNIPER", dance: "JUST DANCE" };
-const LEVEL_NAME = { easy: "EASY", medium: "MEDIUM" };
+const LEVEL_NAME = { easy: "EASY", medium: "MEDIUM", hard: "HARD" };
 
 /** กลับไปหน้าเลือกเกม: ถ้ามีรอบค้างอยู่ (calibrate / พร้อมเล่น) ยกเลิกรอบก่อน */
 async function backToSetup() {

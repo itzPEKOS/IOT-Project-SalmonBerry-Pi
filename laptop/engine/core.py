@@ -40,7 +40,7 @@ STATUS_PREFIX = "rlgl/status/"
 SUBSCRIPTIONS = [MODE, VISION, FINISH, DISTANCE, IMU, HEARTRATE, BUTTON, AIM, DANCE_TOUCH, CMD, STATUS_PREFIX + "+"]
 
 MODES = ("rlgl", "sniper", "dance")
-LEVELS = ("easy", "medium")  # JUST DANCE: ระดับความยาก (เลือกบนหน้าเว็บ ส่งมากับ rlgl/game/mode)
+LEVELS = ("easy", "medium", "hard")  # JUST DANCE: ระดับความยาก (เลือกบนหน้าเว็บ ส่งมากับ rlgl/game/mode)
 # สคริปต์บน Pi รายงานสถานะเป็น rlgl/status/pi (pi_client.py) ตาม contract คือ gateway-01 รับทั้งสองชื่อ
 CAMERA_IDS = ("pi", "gateway-01")
 STATION_ID = "station-01"
@@ -86,9 +86,9 @@ def _circle(cx, cy, r, start_deg=-90, turns=1.0, n=10):
 _TOUCH = [  # (ชื่อท่าด้านขวา, เป้า, ชื่อท่ากลับข้าง หรือ None = สมมาตรแล้ว)
     ("HANDS UP", (("lh", -0.6, -1.0), ("rh", 0.6, -1.0)), None),
     ("T-POSE", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0)), None),
-    ("CLAP UP", (("lh", -0.15, -1.15), ("rh", 0.15, -1.15)), None),
+    ("HIGH V", (("lh", -0.4, -1.1), ("rh", 0.4, -1.1)), None),
     ("LOW WIDE", (("lh", -0.85, 1.05), ("rh", 0.85, 1.05)), None),
-    ("TOUCH KNEES", (("lh", -0.3, 1.7), ("rh", 0.3, 1.7), ("w", 0.0, 1.2)), None),
+    ("TOUCH KNEES", (("lh", -0.4, 1.6), ("rh", 0.4, 1.6), ("w", 0.0, 1.0)), None),
     ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.8, 2.55), ("rf", 0.8, 2.55)), None),
     ("SQUAT", (("w", 0.0, 1.45), ("lh", -0.75, 0.9), ("rh", 0.75, 0.9)), None),
     ("DISCO R", (("rh", 0.8, -1.0), ("lh", -0.5, 1.0)), "DISCO L"),
@@ -135,26 +135,57 @@ _TOUCH_MEDIUM = [
     ("HANDS UP KNEE R", (("lh", -0.6, -1.0), ("rh", 0.6, -1.0), ("rk", 0.25, 1.3)), "HANDS UP KNEE L"),
     ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.8, 2.55), ("rf", 0.8, 2.55)), None),
     ("T-POSE STEP R", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0), ("rf", 0.9, 2.55)), "T-POSE STEP L"),
-    ("SQUAT CLAP", (("w", 0.0, 1.45), ("lh", -0.2, 0.6), ("rh", 0.2, 0.6)), None),
+    ("SQUAT PUSH", (("w", 0.0, 1.45), ("lh", -0.4, 0.7), ("rh", 0.4, 0.7)), None),
     ("WIDE SQUAT", (("w", 0.0, 1.4), ("lf", -0.7, 2.6), ("rf", 0.7, 2.6), ("lh", -0.9, 0.9)), None),
     ("HEAD TILT ARMS R", (("hd", 0.4, -0.4), ("lh", -1.0, -0.6), ("rh", 1.2, 0.3)), "HEAD TILT ARMS L"),
-    ("KNEE TOUCH R", (("rk", 0.25, 1.3), ("lh", 0.15, 1.3), ("rh", 1.1, -0.6)), "KNEE TOUCH L"),
+    ("KNEE PUNCH R", (("rk", 0.25, 1.3), ("lh", 0.5, 0.4), ("rh", 1.1, -0.6)), "KNEE PUNCH L"),
     ("RUNNING MAN R", (("rk", 0.2, 1.3), ("lh", -0.4, -0.9), ("rh", 0.9, 0.6), ("lf", -0.3, 2.6)), "RUNNING MAN L"),
     ("DISCO STEP R", (("rh", 0.8, -1.0), ("lh", -0.5, 1.0), ("rf", 0.8, 2.5)), "DISCO STEP L"),
     ("LEAN REACH R", (("w", 0.45, 1.05), ("lh", -0.1, -1.15), ("rh", 1.25, 0.4)), "LEAN REACH L"),
     ("ROCK ON R", (("hd", 0.3, -0.45), ("rh", 1.0, -1.0), ("lh", -0.9, 0.3), ("lk", -0.2, 1.35)), "ROCK ON L"),
-    ("SKI R", (("w", 0.3, 1.2), ("lh", 0.2, 0.8), ("rh", 0.9, 0.8), ("rk", 0.3, 1.6)), "SKI L"),
-    ("HIGH KNEE CLAP R", (("rk", 0.15, 1.25), ("lh", 0.0, 1.0), ("rh", 0.3, 1.0)), "HIGH KNEE CLAP L"),
+    ("SKI R", (("w", 0.3, 1.25), ("lh", -0.5, 0.55), ("rh", 1.0, 0.6), ("lf", -0.4, 2.6)), "SKI L"),
+    ("HIGH KNEE R", (("rk", 0.2, 1.25), ("lh", -0.5, 0.5), ("rh", 1.0, 0.4)), "HIGH KNEE L"),
     ("HEAD BANG", (("hd", 0.0, -0.25), ("lh", -0.9, -0.9), ("rh", 0.9, -0.9)), None),
     ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.8, 2.55)), "STAR L"),
     ("SIDE KICK R", (("rf", 0.9, 2.2), ("lh", -1.2, -0.2), ("rh", 1.2, -0.2)), "SIDE KICK L"),
     ("POINT R", (("rh", 1.2, -0.7), ("lh", -0.6, 0.9), ("lf", -0.3, 2.6)), "POINT L"),
-    ("TOUCH KNEES", (("lh", -0.3, 1.7), ("rh", 0.3, 1.7), ("w", 0.0, 1.2)), None),
+    ("TOUCH KNEES", (("lh", -0.4, 1.6), ("rh", 0.4, 1.6), ("w", 0.0, 1.0)), None),
 ]
 DANCE_POSES_MEDIUM = _build_poses(_TOUCH_MEDIUM)  # index 0 = HANDS UP KNEE R
-DANCE_LIBRARY = {"easy": DANCE_POSES, "medium": DANCE_POSES_MEDIUM}
+
+# ระดับ HARD: ทุกท่าแตะมี 4 วง ท่าละ 6 บีต (เร็วกว่า) ท่าลากบ่อยขึ้น
+_TOUCH_HARD = [
+    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.8, 2.55), ("rf", 0.8, 2.55)), None),
+    ("HANDS UP KNEE R", (("lh", -0.6, -1.0), ("rh", 0.6, -1.0), ("rk", 0.25, 1.3), ("lf", -0.3, 2.6)), "HANDS UP KNEE L"),
+    ("T-POSE KNEE R", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0), ("rk", 0.25, 1.3), ("hd", 0.0, -0.45)), "T-POSE KNEE L"),
+    ("WIDE SQUAT", (("w", 0.0, 1.4), ("lf", -0.7, 2.6), ("rf", 0.7, 2.6), ("lh", -0.9, 0.9)), None),
+    ("RUNNING MAN R", (("rk", 0.2, 1.3), ("lh", -0.4, -0.9), ("rh", 0.9, 0.6), ("lf", -0.3, 2.6)), "RUNNING MAN L"),
+    ("ROCK ON R", (("hd", 0.3, -0.45), ("rh", 1.0, -1.0), ("lh", -0.9, 0.3), ("lk", -0.2, 1.35)), "ROCK ON L"),
+    ("DISCO STEP R", (("rh", 0.8, -1.0), ("lh", -0.5, 1.0), ("rf", 0.8, 2.5), ("hd", -0.3, -0.4)), "DISCO STEP L"),
+    ("LEAN REACH R", (("w", 0.45, 1.05), ("lh", -0.1, -1.15), ("rh", 1.25, 0.4), ("lf", -0.5, 2.6)), "LEAN REACH L"),
+    ("SKI R", (("w", 0.3, 1.25), ("lh", -0.5, 0.55), ("rh", 1.0, 0.6), ("lf", -0.4, 2.6)), "SKI L"),
+    ("SIDE KICK R", (("rf", 0.9, 2.2), ("lh", -1.2, -0.2), ("rh", 1.2, -0.2), ("hd", -0.3, -0.45)), "SIDE KICK L"),
+    ("POINT R", (("rh", 1.2, -0.7), ("lh", -0.6, 0.9), ("lf", -0.3, 2.6), ("hd", 0.35, -0.5)), "POINT L"),
+    ("SQUAT PUSH", (("w", 0.0, 1.45), ("lh", -0.4, 0.7), ("rh", 0.4, 0.7), ("hd", 0.0, -0.25)), None),
+    ("KNEE PUNCH R", (("rk", 0.25, 1.3), ("lh", 0.5, 0.4), ("rh", 1.1, -0.6), ("lf", -0.3, 2.6)), "KNEE PUNCH L"),
+    ("HIGH KNEE R", (("rk", 0.2, 1.25), ("lh", -0.5, 0.5), ("rh", 1.0, 0.4), ("hd", 0.0, -0.4)), "HIGH KNEE L"),
+    ("HEAD BANG", (("hd", 0.0, -0.25), ("lh", -0.9, -0.9), ("rh", 0.9, -0.9), ("w", 0.0, 1.2)), None),
+    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.8, 2.55), ("lk", -0.25, 1.5)), "STAR L"),
+    ("TOUCH KNEES", (("lh", -0.4, 1.6), ("rh", 0.4, 1.6), ("w", 0.0, 1.0), ("hd", 0.0, -0.25)), None),
+    ("LUNGE R", (("rk", 0.6, 1.7), ("w", 0.0, 1.3), ("rh", 1.1, -0.4), ("lf", -0.7, 2.6)), "LUNGE L"),
+    ("AIR GUITAR R", (("rh", 0.8, 0.7), ("lh", -1.1, 0.2), ("hd", -0.3, -0.5), ("rk", 0.3, 1.35)), "AIR GUITAR L"),
+]
+DANCE_POSES_HARD = _build_poses(_TOUCH_HARD)  # index 0 = BIG X
+DANCE_LIBRARY = {"easy": DANCE_POSES, "medium": DANCE_POSES_MEDIUM, "hard": DANCE_POSES_HARD}
+DANCE_MIN_GAP = 0.7  # ระยะห่างขั้นต่ำระหว่างจุดกึ่งกลางวงในท่าเดียวกัน (หน่วยความยาวลำตัว, วงรัศมี 0.22 → ไม่ทับกัน)
 # กติกาที่ต่างกันของแต่ละระดับ (เพลง / bpm มาจาก sfx/dance.json ผ่าน Config.dance_levels)
-LEVEL_RULES = {"easy": {}, "medium": {"dance_drag_every": 4, "dance_perfect": 0.6}}
+LEVEL_RULES = {
+    "easy": {},
+    "medium": {"dance_drag_every": 4, "dance_perfect": 0.6},
+    # HARD: ท่าละ 6 บีต แตะ / ลากได้ 5 บีต (139 BPM ≈ 2.2 วินาที → 22 ท่า/นาที) ลากเร็วขึ้น
+    "hard": {"dance_drag_every": 3, "dance_perfect": 0.6, "dance_pose_beats": 6, "dance_window_beats": 5,
+             "dance_drag_lead_beats": 1.5, "dance_drag_slide_beats": 2.5},
+}
 DANCE_POINTS = {"perfect": 300, "good": 100}
 DANCE_PARTIAL = 25  # MISS: ได้คะแนนปลอบใจต่อเป้าที่แตะแล้ว
 

@@ -18,7 +18,7 @@ NAME = re.compile(r"[A-Z0-9_-]{1,10}")
 ROUND_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 RESULTS = {"WIN", "GAME_OVER", "ABORTED"}
 MODES = ("rlgl", "sniper", "dance")
-LEVELS = ("easy", "medium")  # JUST DANCE: ระดับความยาก (รอบเก่าที่ไม่มีระดับ = easy)
+LEVELS = ("easy", "medium", "hard")  # JUST DANCE: ระดับความยาก (รอบเก่าที่ไม่มีระดับ = easy)
 DEFAULT_LEVEL = "easy"
 DEFAULT_MODE = "rlgl"
 FINISHED = "result IN ('WIN', 'GAME_OVER')"

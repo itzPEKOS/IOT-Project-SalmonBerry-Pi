@@ -88,6 +88,8 @@ def test_the_level_is_sent_to_the_engine_and_remembered(tmp_path):
         # เปลี่ยนโหมดโดยไม่บอกระดับ: ระดับเดิมยังอยู่
         assert client.post("/api/mode", json={"mode": "sniper"}).json()["level"] == "medium"
         assert client.post("/api/mode", json={"mode": "dance", "level": "insane"}).status_code == 422
+        assert client.post("/api/mode", json={"mode": "dance", "level": "hard"}).json()["level"] == "hard"
+        assert recorder.of("rlgl/game/mode")[-1][1]["level"] == "hard"
 
 
 def test_easy_and_medium_have_separate_leaderboards(tmp_path):
@@ -109,3 +111,7 @@ def test_easy_and_medium_have_separate_leaderboards(tmp_path):
         assert client.get("/api/players/BERRY?mode=dance&level=medium").json()["best_score"] == 2000
         assert client.get("/api/players/BERRY?mode=dance").json()["best_score"] == 1200
         assert client.get("/api/rounds?mode=rlgl").json()["total"] == 0
+        dance(client, "d5", 5000, "salmon", level="hard")
+        hard = client.get("/api/leaderboard?mode=dance&level=hard").json()["entries"]
+        assert [(e["player"], e["score"]) for e in hard] == [("SALMON", 5000)]
+        assert detail(client, "d5").json()["level"] == "hard"

@@ -480,9 +480,10 @@ class DanceTargets:
     HIPS = [JOINTS.index(n) for n in ("l_hip", "r_hip")]
 
     def __init__(self, radius=0.22, min_radius_px=14.0, min_conf=0.4, rate_hz=10.0, follow=1.7, drag_size=0.75,
-                 arm_frames=2):
+                 arm_frames=2, min_gap=2.6):
         self.radius, self.min_radius_px, self.min_conf = radius, min_radius_px, min_conf
         self.arm_frames = arm_frames  # เป้าที่ส่วนนั้นอยู่ในวงตั้งแต่ต้น: ต้องอยู่นอกวงติดกันกี่เฟรมก่อนนับการแตะ
+        self.min_gap = min_gap  # จุดกึ่งกลางวงในท่าเดียวกันห่างกันอย่างน้อยกี่เท่าของรัศมี (กันวงทับ / อยู่ชิดกันที่ขอบภาพ)
         self.follow_scale = follow  # วงตามลูกบอล = รัศมีลูกบอล × ค่านี้ (ใหญ่กว่าที่เห็นนิดหน่อยให้ตามทัน)
         self.drag_size = drag_size  # ท่าลาก: รางและลูกบอลเล็กกว่าเป้าแตะ
         self.flip_votes = 0         # เฟรมติดกันที่ทิศของตัวไม่ตรงกับ axes ปัจจุบัน (กันสลับเพราะโมเดลพลาดเฟรมเดียว)
@@ -612,7 +613,33 @@ class DanceTargets:
                 continue
             # armed = นับการแตะได้แล้ว (ส่วนนั้นอยู่นอกวงมาแล้ว) out = เฟรมติดกันที่อยู่นอกวง
             self.targets.append({"part": bits[0], "x": x, "y": y, "r": r, "armed": False, "out": 0})
+        self.spread(self.targets, w, h, self.min_gap * r)
         self.next_pub = 0.0
+
+    @staticmethod
+    def spread(targets, w, h, min_sep, rounds=40):
+        """ดันวงที่อยู่ใกล้กันเกิน min_sep (px) ให้ห่างออกจากกัน แล้วเก็บไว้ในภาพ
+        engine ออกแบบท่าให้ห่างกันแล้ว แต่ตัวผู้เล่นอยู่ชิดขอบภาพ วงที่ถูกบีบเข้าขอบอาจมาซ้อนกัน"""
+        for _ in range(rounds):
+            moved = False
+            for i, a in enumerate(targets):
+                for b in targets[i + 1:]:
+                    gx, gy = b["x"] - a["x"], b["y"] - a["y"]
+                    dist = float(np.hypot(gx, gy))
+                    if dist >= min_sep - 0.5:
+                        continue
+                    if dist < 1e-6:  # ทับกันพอดี: แยกตามแนวนอน
+                        gx, gy, dist = 1.0, 0.0, 1.0
+                    push = (min_sep - dist) / 2
+                    ux, uy = gx / dist, gy / dist
+                    a["x"], a["y"] = a["x"] - ux * push, a["y"] - uy * push
+                    b["x"], b["y"] = b["x"] + ux * push, b["y"] + uy * push
+                    moved = True
+            for t in targets:
+                t["x"] = min(max(t["x"], t["r"]), w - t["r"])
+                t["y"] = min(max(t["y"], t["r"]), h - t["r"])
+            if not moved:
+                break
 
     @staticmethod
     def point_at(pts, p):
