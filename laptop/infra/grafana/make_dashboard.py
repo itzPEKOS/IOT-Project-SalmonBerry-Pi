@@ -102,6 +102,32 @@ def history(measurement, columns):
             '  |> limit(n: 50)')
 
 
+def heart_chart(x, y, w=12):
+    """ชีพจร 2 เส้น: bpm_est = ค่าประมาณจากคลื่นที่ ESP คำนวณทุกวินาที (ยังไม่ยืนยัน อาจคลาดได้),
+    bpm = ค่าที่ ESP ยืนยันแล้ว (ได้ค่าใกล้กันหลายวินาทีติด) แสดงเฉพาะช่วง 45-180"""
+    query = (source("heartrate", ("bpm", "bpm_est"), BPM_OK) +
+             '\n  |> group(columns: ["_field"])'
+             '\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)'
+             '\n  |> keep(columns: ["_time", "_field", "_value"])'
+             '\n  |> group()'
+             '\n  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")'
+             '\n  |> sort(columns: ["_time"])')
+
+    def line(field, label, color, **custom):
+        properties = [{"id": "displayName", "value": label},
+                      {"id": "color", "value": {"mode": "fixed", "fixedColor": color}}]
+        properties += [{"id": f"custom.{key}", "value": value} for key, value in custom.items()]
+        return {"matcher": {"id": "byName", "options": field}, "properties": properties}
+
+    defaults = {"noValue": "ยังไม่มีชีพจร (วางนิ้วบนเซนเซอร์ แล้วรอประมาณ 10 วินาที)",
+                "custom": {"lineWidth": 2, "fillOpacity": 0, "showPoints": "auto", "insertNulls": 5000,
+                           "spanNulls": False}}
+    overrides = [line("bpm_est", "BPM ประมาณ", "orange", lineWidth=2),
+                 line("bpm", "BPM ยืนยันแล้ว", "green", lineWidth=3)]
+    add("timeseries", "ชีพจร (BPM): ส้ม = ค่าประมาณจากคลื่น, เขียว = ยืนยันแล้ว", query, x, y, w, 7,
+        fieldConfig={"defaults": defaults, "overrides": overrides})
+
+
 STATE_COLORS = {
     "IDLE": "#808080", "CALIBRATE": "#808080", "GREEN_LIGHT": "green", "TRANSITION": "red",
     "RED_LIGHT": "red", "GAME_OVER": "dark-red", "WIN": "blue",
@@ -111,13 +137,12 @@ row("สด: เกมและผู้เล่น", 0)
 stat("สถานะเกม", "game_state", "state", 0, 1, w=8, text_field=True,
      mappings={k: {"color": v, "text": k} for k, v in STATE_COLORS.items()})
 stat("เวลาที่เหลือ", "game_state", "remaining_s", 8, 1, unit="suffix: s")
-stat("ชีพจร (BPM)", "heartrate", "bpm", 12, 1, where=BPM_OK,
+stat("ชีพจร (BPM ประมาณ)", "heartrate", "bpm_est", 12, 1, where=BPM_OK,
      thresholds=steps((None, "green"), (120, "orange"), (150, "red")))
 stat("ระยะผู้เล่น", "distance", "distance_cm", 16, 1, unit="suffix: cm")
 stat("FPS กล้อง", "vision", "fps", 20, 1)
 
-series("ชีพจร (BPM)", "heartrate", "bpm", 0, 5, name="BPM", where=BPM_OK,
-       empty="ยังไม่มีชีพจรที่วัดได้")
+heart_chart(0, 5)
 series("ระยะผู้เล่น", "distance", "distance_cm", 12, 5, name="cm")
 # เส้นเกณฑ์เป็นค่าตัวอย่าง ต้องปรับตามผล calibrate
 series("ข้อมือ: acc_peak (เส้นเกณฑ์ตัวอย่าง 0.3 g)", "imu", "acc_peak", 0, 12, fn="max", limit=0.3, name="acc_peak (g)")
@@ -129,13 +154,16 @@ series("กล้อง: การขยับเทียบเกณฑ์ต�
        empty="ยังไม่มีไฟแดงในช่วงเวลานี้ (Pi ส่งค่านี้เฉพาะตอนไฟแดง)")
 series("กล้อง: FPS", "vision", "fps", 12, 19, name="fps")
 
-row("ประวัติ (ตารางย้อนหลัง 7 วัน)", 26)
-table("ผลแต่ละรอบ", history("game_result", ["round_id", "result", "reason", "duration_s"]), 0, 27, 12, 9, window="7d",
+# สัญญาณดิบของเซนเซอร์ชีพจร (ADC 0-4095): วางนิ้ว ~3000-4000, ไม่มีนิ้ว ~300, ค้างที่ 4095 หรือ 0 = สายหรือแรงดันผิด
+series("ชีพจร: สัญญาณดิบจากเซนเซอร์ (raw, 0-4095)", "heartrate", "raw", 0, 26, w=24, name="raw")
+
+row("ประวัติ (ตารางย้อนหลัง 7 วัน)", 33)
+table("ผลแต่ละรอบ", history("game_result", ["round_id", "result", "reason", "duration_s"]), 0, 34, 12, 9, window="7d",
       columns=["_time", "result", "reason", "duration_s", "round_id"])
 table("สรุปของรอบ", history("game_summary", ["round_id", "bpm_avg", "bpm_max", "red_motion_max",
-                                             "red_acc_peak_max", "red_light_count"]), 12, 27, 12, 9, window="7d",
+                                             "red_acc_peak_max", "red_light_count"]), 12, 34, 12, 9, window="7d",
       columns=["_time", "bpm_avg", "bpm_max", "red_motion_max", "red_acc_peak_max", "red_light_count", "round_id"])
-table("คลิปวิดีโอ", history("media", ["round_id", "status", "video_url"]), 0, 36, 12, 8, window="7d",
+table("คลิปวิดีโอ", history("media", ["round_id", "status", "video_url"]), 0, 43, 12, 8, window="7d",
       columns=["_time", "round_id", "status", "video_url"],
       overrides=[{"matcher": {"id": "byName", "options": "video_url"},
                   "properties": [{"id": "links", "value": [{"title": "เปิดวิดีโอ", "url": "${__value.raw}",
@@ -144,7 +172,7 @@ table("สถานะอุปกรณ์",
       source("device_status", "status") +
       '\n  |> group(columns: ["device_id"])\n  |> sort(columns: ["_time"])\n  |> last()\n  |> group()'
       '\n  |> keep(columns: ["device_id", "_value", "_time"])\n  |> rename(columns: {_value: "status"})',
-      12, 36, 12, 8, window="7d", columns=["device_id", "status", "_time"])
+      12, 43, 12, 8, window="7d", columns=["device_id", "status", "_time"])
 
 dashboard = {
     "uid": "rlgl-main",

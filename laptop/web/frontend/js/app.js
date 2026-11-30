@@ -1311,9 +1311,12 @@ async function loadInsights() {
   const badge = $("#ai-insights-badge");
   const sub = $("#ai-insights-sub");
   const roundsEl = $("#ai-insights-rounds");
+  // insights แยกตามเกม: ตามแท็บที่เลือกบน leaderboard (RED LIGHT / SNIPER / JUST DANCE)
+  const mode = app.board.lbMode;
+  const game = { rlgl: "Red Light", sniper: "Sniper", dance: "Just Dance" }[mode] ?? mode;
   try {
-    const data = await api("/api/insights");
-    if (!data) return;
+    const data = await api(`/api/insights?mode=${encodeURIComponent(mode)}`);
+    if (!data || app.board.lbMode !== mode) return;  // เปลี่ยนแท็บระหว่างรอ: ไม่แสดงของเกมเก่า
 
     // badge source
     const isGemini = data.source === "gemini";
@@ -1322,12 +1325,12 @@ async function loadInsights() {
     if (data.rounds_used != null) roundsEl.textContent = `${data.rounds_used} round${data.rounds_used === 1 ? "" : "s"}`;
 
     if (!data.enough_data || !data.insights?.length) {
-      sub.textContent = "Play at least 3 rounds to unlock insights";
+      sub.textContent = `${game} · play at least 3 rounds to unlock insights`;
       list.innerHTML = '<div class="empty">Not enough data yet. Play more rounds!</div>';
       return;
     }
 
-    sub.textContent = "Patterns across recent games";
+    sub.textContent = `${game} · AI reads every finished round and sums up the patterns as coaching tips`;
     list.innerHTML = data.insights.map((item) =>
       `<div class="insight-card"><div class="ic-title">${esc(item.title)}</div><div class="ic-text">${esc(item.text)}</div></div>`
     ).join("");

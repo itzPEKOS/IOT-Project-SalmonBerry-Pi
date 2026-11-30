@@ -558,8 +558,9 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
         return {"entries": store.leaderboard(limit, mode)}
 
     @app.get("/api/insights")
-    async def game_insights():
-        return await insights_svc.get_insights(store)
+    async def game_insights(mode: GameMode = DEFAULT_MODE):
+        """AI Insights ของเกมที่เลือก: เรียก Gemini ใหม่เฉพาะเมื่อเกมนั้นมีรอบจบเพิ่ม (ไม่เรียกตอนจบเกม)"""
+        return await insights_svc.get_insights(store, mode)
 
     @app.get("/api/sniper/board")
     async def sniper_board(limit: int = Query(5, ge=1, le=20)):

@@ -483,7 +483,7 @@ class TestInsightsEndpoint:
         from backend.insights import InsightsService, generate_template_insights, compute_facts
 
         class FakeSvc:
-            async def get_insights(self, store):
+            async def get_insights(self, store, mode="rlgl"):
                 r = rounds or []
                 facts = compute_facts(r)
                 return {
@@ -522,3 +522,173 @@ class TestInsightsEndpoint:
         client = self._make_client(gemini_api_key=None)
         data = client.get("/api/insights").json()
         assert data["source"] == "template"
+
+
+# ==============================================================================
+# 6. แยกตามเกม: red light / sniper / just dance เรียก Gemini แยกกัน
+# ==============================================================================
+
+def _duel(result="GAME_OVER", runner="ALICE", sniper="BOB", shots=6, hits=3, lives_left=0, first_hit=4.0,
+          ended_at=1000, dodges=1):
+    log = [{"n": 1, "t": 1.0, "hit": 0, "lock_s": 0.1}]
+    if hits:
+        log.append({"n": 2, "t": first_hit, "hit": 1, "lock_s": 0.6})
+    return {"mode": "sniper", "result": result, "reason": "hits" if result == "GAME_OVER" else "survived",
+            "player": runner, "sniper": sniper, "shots": shots, "hits": hits, "misses": shots - hits,
+            "lives_left": lives_left, "dodges": dodges, "duration_s": 30.0, "ended_at": ended_at,
+            "shot_log": json.dumps(log)}
+
+
+def _dance(player="ALICE", score=3000, perfect=8, good=4, misses=4, max_combo=6, ended_at=1000, missed_pose="SPLIT"):
+    log = [{"n": 1, "t": 2.0, "pose": "HANDS UP", "result": "perfect"},
+           {"n": 2, "t": 6.0, "pose": missed_pose, "result": "miss"},
+           {"n": 3, "t": 10.0, "pose": "STAR", "result": "good"}]
+    return {"mode": "dance", "result": "WIN", "reason": "complete", "player": player, "score": score,
+            "perfect": perfect, "good": good, "misses": misses, "max_combo": max_combo, "poses": 16,
+            "grade": "B", "ended_at": ended_at, "pose_log": json.dumps(log)}
+
+
+class TestSniperFacts:
+    def test_only_sniper_rounds_count(self):
+        facts = compute_facts([_duel(), _round(), _dance()], mode="sniper")
+        assert facts["mode"] == "sniper"
+        assert facts["overview"]["total_rounds"] == 1
+
+    def test_overview_and_accuracy(self):
+        rounds = [_duel(), _duel(result="WIN", hits=1, lives_left=2), _duel(shots=4, hits=3)]
+        facts = compute_facts(rounds, mode="sniper")
+        assert facts["enough_data"]
+        assert facts["overview"] == {"total_rounds": 3, "runner_wins": 1, "sniper_wins": 2}
+        assert facts["accuracy"] == {"hits": 7, "shots": 16, "rate": 0.438}
+
+    def test_first_hit_timing(self):
+        rounds = [_duel(first_hit=3.0), _duel(first_hit=5.0), _duel(first_hit=9.0), _duel(hits=0)]
+        facts = compute_facts(rounds, mode="sniper")
+        assert facts["first_hit"] == {"median_s": 5.0, "fastest_s": 3.0, "count": 3}
+
+    def test_top_sniper_needs_two_snipers(self):
+        one = [_duel(sniper="BOB"), _duel(sniper="BOB"), _duel(sniper="BOB")]
+        assert compute_facts(one, mode="sniper")["top_sniper"] is None
+        two = one + [_duel(sniper="CAT", hits=1), _duel(sniper="CAT", hits=1)]
+        top = compute_facts(two, mode="sniper")["top_sniper"]
+        assert top["player"] == "BOB" and top["accuracy"] == 0.5 and top["total_eligible_players"] == 2
+
+    def test_top_runner_by_survival(self):
+        rounds = [_duel(runner="ALICE", result="WIN", lives_left=2), _duel(runner="ALICE", result="WIN", lives_left=1),
+                  _duel(runner="DAN"), _duel(runner="DAN", result="WIN", lives_left=1)]
+        top = compute_facts(rounds, mode="sniper")["top_runner"]
+        assert top["player"] == "ALICE" and top["survived"] == 2 and top["rounds_count"] == 2
+
+    def test_template_uses_sniper_numbers(self):
+        rounds = [_duel(), _duel(result="WIN", hits=1, lives_left=2), _duel()]
+        items = generate_template_insights(compute_facts(rounds, mode="sniper"))
+        assert len(items) >= 2 and all(len(i["text"]) <= 160 for i in items)
+
+
+class TestDanceFacts:
+    def test_judgements_and_hardest_pose(self):
+        rounds = [_dance(), _dance(), _dance(missed_pose="SPLIT")]
+        facts = compute_facts(rounds, mode="dance")
+        assert facts["mode"] == "dance" and facts["enough_data"]
+        assert facts["judgements"] == {"perfect": 24, "good": 12, "miss": 12, "total": 48}
+        assert facts["hardest_pose"] == {"pose": "SPLIT", "misses": 3, "attempts": 3}
+
+    def test_best_dancer_and_combo(self):
+        rounds = [_dance(player="ALICE", score=4000, max_combo=9), _dance(player="ALICE", score=3800),
+                  _dance(player="BOB", score=2000), _dance(player="BOB", score=2200)]
+        facts = compute_facts(rounds, mode="dance")
+        assert facts["best_dancer"]["player"] == "ALICE"
+        assert facts["best_dancer"]["median_score"] == 3900
+        assert facts["best_combo"] == {"player": "ALICE", "combo": 9}
+
+    def test_old_rounds_without_pose_log(self):
+        rounds = [{**_dance(), "pose_log": None}, {**_dance(), "pose_log": "[]"}, {**_dance(), "pose_log": "[]"}]
+        assert compute_facts(rounds, mode="dance")["hardest_pose"] is None
+
+    def test_template_mentions_dance(self):
+        rounds = [_dance(), _dance(), _dance()]
+        items = generate_template_insights(compute_facts(rounds, mode="dance"))
+        assert len(items) >= 2 and all(len(i["text"]) <= 160 for i in items)
+
+
+class TestPerGameService:
+    def _run(self, coro):
+        return asyncio.get_event_loop().run_until_complete(coro)
+
+    class ModeStore:
+        def __init__(self, rounds):
+            self.rounds = rounds
+
+        def all_finished(self, mode=None):
+            return [r for r in self.rounds if mode is None or r["mode"] == mode]
+
+    def _rounds(self):
+        rlgl = [_round(ended_at=1000 + i) for i in range(3)]
+        sniper = [_duel(ended_at=2000 + i) for i in range(3)]
+        dance = [_dance(ended_at=3000 + i) for i in range(3)]
+        return rlgl + sniper + dance
+
+    def test_each_game_calls_gemini_separately_and_caches(self):
+        prompts = []
+
+        def reply(req):
+            prompts.append(json.loads(req.content)["contents"][0]["parts"][0]["text"])
+            return _gemini_response([{"title": "TIP", "text": "Keep practising."}])
+
+        store = self.ModeStore(self._rounds())
+        svc = InsightsService(FakeSettings(), client=httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+        for mode in ("rlgl", "sniper", "dance", "rlgl", "sniper", "dance"):
+            result = self._run(svc.get_insights(store, mode=mode))
+            assert result["mode"] == mode and result["source"] == "gemini"
+        assert len(prompts) == 3  # เกมละครั้ง ครั้งถัดไปใช้ cache
+        assert "Red Light" in prompts[0] and "Sniper" in prompts[1] and "Just Dance" in prompts[2]
+        assert '"mode": "sniper"' in prompts[1]
+
+    def test_names_of_both_sniper_players_are_hidden(self):
+        bodies = []
+
+        def capture(req):
+            bodies.append(req.content.decode())
+            return httpx.Response(500)
+
+        rounds = [_duel(runner="ALICE", sniper="BOB"), _duel(runner="ALICE", sniper="BOB"),
+                  _duel(runner="DAN", sniper="EVE"), _duel(runner="DAN", sniper="EVE", hits=1)]
+        svc = InsightsService(FakeSettings(), client=httpx.AsyncClient(transport=httpx.MockTransport(capture)))
+        self._run(svc.get_insights(self.ModeStore(rounds), mode="sniper"))
+        assert bodies and not any(name in bodies[0] for name in ("ALICE", "BOB", "DAN", "EVE"))
+
+    def test_gemini_is_tried_again_after_the_cooldown_without_new_rounds(self):
+        calls, now = [], [100.0]
+
+        def fail(req):
+            calls.append(1)
+            return httpx.Response(500)
+
+        store = self.ModeStore(self._rounds())
+        svc = InsightsService(FakeSettings(), client=httpx.AsyncClient(transport=httpx.MockTransport(fail)),
+                              clock=lambda: now[0])
+        self._run(svc.get_insights(store, mode="rlgl"))
+        now[0] = 130.0
+        self._run(svc.get_insights(store, mode="rlgl"))
+        assert len(calls) == 1
+        now[0] = 161.0
+        self._run(svc.get_insights(store, mode="rlgl"))
+        assert len(calls) == 2
+
+    def test_endpoint_picks_the_game(self):
+        settings = Settings(db_path=None, mqtt_host=None, gemini_api_key=None)
+        client = TestClient(create_app(settings, publisher=lambda *a: None))
+        with client:
+            assert client.get("/api/insights?mode=dance").json()["mode"] == "dance"
+            assert client.get("/api/insights").json()["mode"] == "rlgl"
+            assert client.get("/api/insights?mode=chess").status_code == 422
+
+
+class TestAllowedNumbers:
+    def test_percent_from_a_rate_is_allowed(self):
+        facts = compute_facts([_duel(), _duel(result="WIN", hits=1, lives_left=2), _duel(shots=4, hits=3)],
+                              mode="sniper")
+        assert validate_and_unmask_gemini_insights(
+            [{"title": "AIM", "text": "Snipers hit 44% of shots (7 of 16)."}], facts, {}) is not None
+        assert validate_and_unmask_gemini_insights(
+            [{"title": "AIM", "text": "Snipers hit 77% of shots."}], facts, {}) is None
