@@ -2,9 +2,10 @@
 // เปิดเป็นจอผู้เล่น: http://<laptop>:8000/          (role=display ส่ง ping ให้ game engine รู้ว่าจอยังอยู่)
 // เปิดเป็นจอคนดู:   http://<laptop>:8000/?role=viewer
 import {
-  PLAYING, ROUND_LIMIT_S, Recorder, SNIPER_LIMIT_S, SNIPER_LIVES, bpmFresh, causeText, clipOffset, clock, controlsFor,
-  countdown, countdownPhase, duelOutcome, kcalPerSample, nearShot, partName, percent, progress, roundLabel, roundLimit, screenFor,
-  shotMarks, shotStats, whatHappened,
+  DANCE_PART_LABEL, DANCE_POSES, DANCE_POSE_S, PLAYING, ROUND_LIMIT_S, Recorder, SNIPER_LIMIT_S, SNIPER_LIVES, bpmFresh,
+  causeText, clipOffset, clock, controlsFor, countdown, countdownPhase, danceStats, duelOutcome, kcalPerSample, miniPose,
+  nearShot, parsePose, parseTargets, partName, partsOf, percent, poseLeft, poseMarks, progress, roundLabel, roundLimit,
+  screenFor, shotMarks, shotStats, whatHappened,
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
 import { bpmChart, timelineChart } from "./charts.js";
@@ -19,6 +20,7 @@ const BUSY = ["CALIBRATE", "CALIBRATE_FAILED", "READY", "COUNTDOWN", ...PLAYING]
 const AIM_STALE_MS = 1500;
 const HIT_FLASH_MS = 1800;
 const MISS_FLASH_MS = 1000;
+const DANCE_STALE_MS = 1500;  // เป้าจาก Pi เก่ากว่านี้ไม่วาด
 // ชิปสถานะการเชื่อมต่อ (rlgl/status/<id>) เฉพาะอุปกรณ์ที่ใช้จริง: ESP สถานี (station-01) ไม่มีแล้ว
 // joystick + servo ย้ายไปอยู่ ESP เส้นชัย (finish-01)
 const DEVICES = [["wrist-01", "ESP WRIST"], ["finish-01", "ESP FINISH"], ["gateway-01", "PI CAMERA"], ["broker", "BROKER"]];
@@ -26,7 +28,7 @@ const T = {
   state: "rlgl/game/state", result: "rlgl/game/result", summary: "rlgl/game/summary", media: "rlgl/game/media",
   mode: "rlgl/game/mode", calibration: "rlgl/game/calibration", heart: "rlgl/wrist/heartrate",
   distance: "rlgl/gateway/distance", vision: "rlgl/gateway/vision", aim: "rlgl/sniper/aim",
-  camera: "rlgl/station/camera", imu: "rlgl/wrist/imu",
+  camera: "rlgl/station/camera", imu: "rlgl/wrist/imu", dance: "rlgl/dance/touch",
 };
 
 // เสียง: จอผู้เล่นเปิดเสียงเป็นค่าตั้งต้น จอคนดูปิดไว้ (กดปุ่ม SOUND ที่มุมบนเปลี่ยนได้ และจำไว้ใน browser นั้น)
@@ -168,7 +170,8 @@ function onMessage(topic, payload, now) {
   const before = app.latest[T.state];
   if (topic === T.state) soundFor(before, payload);
   if (topic === T.state && before?.round_id !== payload.round_id) {
-    for (const key of [T.result, T.summary, T.media, T.calibration, T.aim]) delete app.latest[key];
+    for (const key of [T.result, T.summary, T.media, T.calibration, T.aim, T.dance]) delete app.latest[key];
+    app.judge = null;
     app.round = null;
     app.bpmPoints = app.bpmPoints.filter((p) => now - p.ms < 60_000);
     loadRound(payload.round_id);
@@ -185,7 +188,11 @@ function onMessage(topic, payload, now) {
     app.stateAt = now;
     if (payload.state !== "IDLE") app.limit = roundLimit(app.limit, payload.remaining_s);
     if (num(payload.limit_s) && payload.state !== "IDLE") app.limit = payload.limit_s;  // engine บอกเวลาเต็มของรอบ
-    if (before?.state === "COUNTDOWN" && (payload.state === "GREEN_LIGHT" || payload.state === "SNIPER")) app.goAt = now;
+    if (before?.state === "COUNTDOWN" && ["GREEN_LIGHT", "SNIPER", "DANCE"].includes(payload.state)) app.goAt = now;
+    // JUST DANCE: ผลของท่าล่าสุด (PERFECT / GOOD / MISS) โชว์ค้างช่วงพักก่อนท่าถัดไป
+    if (payload.last_pose_n && payload.last_pose_n !== before?.last_pose_n && before?.round_id === payload.round_id) {
+      app.judge = { n: payload.last_pose_n, result: payload.last_judgement, points: payload.last_points, at: now };
+    }
   }
   if (topic === T.heart && num(payload.bpm)) {
     app.bpmAt = now;
@@ -193,6 +200,7 @@ function onMessage(topic, payload, now) {
     if (app.bpmPoints.length > 400) app.bpmPoints.splice(0, app.bpmPoints.length - 400);
   }
   if (topic === T.aim) app.aimAt = now;
+  if (topic === T.dance) app.danceAt = now;
   if (topic === T.imu) {
     const state = app.latest[T.state];
     if (state && PLAYING.includes(state.state)) {
@@ -298,14 +306,15 @@ function renderLive() {
   let shown = screen === "offline" ? app.screen ?? "setup" : screen;
   // โหมด sniper มีหน้าผลของตัวเอง: บอกชัดว่า runner หรือ sniper ชนะ
   if (shown === "result" && (state?.mode || app.round?.mode) === "sniper") shown = "duel";
+  if (shown === "result" && (state?.mode || app.round?.mode) === "dance") shown = "dres";
   if (shown !== app.screen) {
     app.screen = shown;
-    for (const name of ["setup", "calibrate", "play", "sniper", "result", "duel"]) $(`#v-${name}`).hidden = name !== shown;
+    for (const name of ["setup", "calibrate", "play", "sniper", "dance", "result", "duel", "dres"]) $(`#v-${name}`).hidden = name !== shown;
     if (shown === "setup") { loadRecent(); loadSession(); }
     streams(shown);
   }
-  ({ setup: renderSetup, calibrate: renderCalibrate, play: renderPlay, sniper: renderSniper, result: renderResult,
-    duel: renderDuel })[shown]?.();
+  ({ setup: renderSetup, calibrate: renderCalibrate, play: renderPlay, sniper: renderSniper, dance: renderDance,
+    result: renderResult, duel: renderDuel, dres: renderDanceResult })[shown]?.();
   renderControls();
 }
 
@@ -624,8 +633,9 @@ function renderCountdown(section) {
   if (overlay.dataset.key !== key) {
     overlay.dataset.key = key;
     if (phase.phase === "intro") {
-      overlay.innerHTML = `<div class="cd-intro"><div class="cd-runner">${sprite("runner", 8)}</div>
-        <div class="cd-title">GET READY!</div><div class="cd-sub">${state.mode === "sniper" ? `Runner: dodge the crosshair · survive ${SNIPER_LIMIT_S} s` : "Walk on GREEN · freeze on RED"}</div></div>`;
+      overlay.innerHTML = `<div class="cd-intro"><div class="cd-runner">${sprite(state.mode === "dance" ? "dancer" : "runner", 8)}</div>
+        <div class="cd-title">GET READY!</div><div class="cd-sub">${state.mode === "sniper" ? `Runner: dodge the crosshair · survive ${SNIPER_LIMIT_S} s`
+          : state.mode === "dance" ? "Touch every target with the named hand / foot" : "Walk on GREEN · freeze on RED"}</div></div>`;
     } else if (phase.phase === "count") {
       overlay.innerHTML = `<div class="cd-num">${phase.number}</div>`;
     } else {
@@ -780,6 +790,168 @@ function renderSniper() {
   $("#sn-kcal").textContent = kcal === null ? "--" : kcal.toFixed(1);
   renderHearts($("#v-sniper"));
   renderCountdown($("#v-sniper"));
+}
+
+// ---- 4b) JUST DANCE: เป้าซ้อนบนภาพสด (Pi กลับซ้าย-ขวาให้แล้ว) + HUD
+const PIXEL_HAND = ["...x.x...", ".x.x.x.x.", ".x.x.x.x.", ".xxxxxxx.", "xxxxxxxx.", "xxxxxxxx.", ".xxxxxxx.", "..xxxxx..", "..xxxxx.."];
+const PIXEL_FOOT = ["xx.x.x.", "xx.....", ".......", ".xxxxx.", "xxxxxxx", "xxxxxxx", ".xxxxx.", ".xxxx..", ".xxxx..", "..xxx.."];
+const iconCache = {};
+/** ไอคอนมือ / เท้าแบบ pixel (สีตาม currentColor) มือซ้ายกับขวากลับด้านกัน */
+function partIcon(part) {
+  if (iconCache[part]) return iconCache[part];
+  const rows = part.endsWith("h") ? PIXEL_HAND : PIXEL_FOOT;
+  const flip = part === "rh" || part === "lf";
+  const w = rows[0].length, h = rows.length;
+  let rects = "";
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === "x") rects += `<rect x="${flip ? w - 1 - x : x}" y="${y}" width="1" height="1"/>`; }));
+  iconCache[part] = `<svg viewBox="0 0 ${w} ${h}" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
+  return iconCache[part];
+}
+
+/** ตำแหน่งภาพที่แสดงจริงในกล่อง (object-fit: contain มีขอบดำเมื่อสัดส่วนไม่เท่ากัน) */
+function shownImage(holder) {
+  const img = $("img", holder);
+  const W = holder.clientWidth, H = holder.clientHeight;
+  if (!img || !img.naturalWidth) return { left: 0, top: 0, width: W, height: H };
+  const scale = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+  const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
+  return { left: (W - width) / 2, top: (H - height) / 2, width, height };
+}
+
+function renderDanceTargets(state, now) {
+  const box = $("#dn-targets");
+  const holder = $("#v-dance [data-stream]");
+  const msg = app.latest[T.dance];
+  const fresh = msg && msg.round_id === state.round_id && msg.pose_n === state.pose_n && now - (app.danceAt ?? 0) < DANCE_STALE_MS;
+  const targets = state.state === "DANCE" && fresh ? parseTargets(msg.targets) : [];
+  const touched = new Set([...partsOf(state.touched), ...(fresh ? partsOf(msg.touched) : [])]);
+  const missed = state.phase === "gap" && app.judge?.n === state.pose_n && app.judge.result === "miss";
+  const rect = shownImage(holder);
+  const html = targets.map((t) => {
+    const cls = touched.has(t.part) ? "hit" : missed ? "miss" : "";
+    const d = Math.max(70, Math.round(t.r * 2 * rect.width));
+    const x = Math.round(rect.left + t.x * rect.width), y = Math.round(rect.top + t.y * rect.height);
+    return `<div class="dt ${t.part[0]} ${cls}" style="left:${x}px;top:${y}px;--d:${d}px"><div class="ring"></div>
+      <div class="disc">${partIcon(t.part)}</div><span class="tag">${cls === "hit" ? "HIT!" : cls === "miss" ? "MISS" : DANCE_PART_LABEL[t.part]}</span></div>`;
+  }).join("");
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+}
+
+function miniCard(text, label) {
+  const dots = miniPose(text).map((d) => `<i class="${d.part[0]} ${d.part.endsWith("f") ? "f" : ""}" style="left:${d.x}px;top:${d.y}px"></i>`).join("");
+  return `<div class="dn-mini"><div class="card"><span class="head"></span><span class="body"></span>${dots}</div><span class="label">${esc(label)}</span></div>`;
+}
+
+const JUDGE_TEXT = { perfect: ["green", "PERFECT!"], good: ["cyan", "GOOD!"], miss: ["red", "MISS"] };
+function renderDance() {
+  const state = app.latest[T.state];
+  const now = Date.now();
+  const total = num(state.poses_total) ? state.poses_total : DANCE_POSES;
+  const n = num(state.pose_n) ? state.pose_n : 0;
+  const wanted = parsePose(state.pose);
+  const touched = partsOf(state.touched);
+  $("#dn-name").textContent = app.round?.player ?? app.session.player?.name ?? "PLAYER";
+  $("#dn-pose").textContent = `POSE ${n || "-"} / ${total}`;
+  $("#dn-pose-name").textContent = state.pose_name ?? "";
+  $("#dn-score").textContent = (state.score ?? 0).toLocaleString("en-US");
+  $("#dn-combo").textContent = `×${state.combo ?? 0}`;
+  $("#dn-time").textContent = countdown(state.remaining_s);
+  const fullTime = num(state.limit_s) ? state.limit_s : app.limit ?? DANCE_POSES * (DANCE_POSE_S + 0.8);
+  segbar($("#dn-timebar"), 30, num(state.remaining_s) ? Math.ceil((state.remaining_s / fullTime) * 30) : 0);
+  $("#dn-time").classList.toggle("low", num(state.remaining_s) && state.remaining_s <= 10);
+  $("#dn-counts").innerHTML = [["PERFECT", state.perfect, "green"], ["GOOD", state.good, "cyan"], ["MISS", state.miss, "red"]]
+    .map(([label, v, c]) => `<div><span class="label ${c}">${label}</span><b>${num(v) ? v : 0}</b></div>`).join("");
+  const kcal = app.kcal.roundId === state.round_id && app.kcal.samples ? app.kcal.total : null;
+  $("#dn-kcal").textContent = kcal === null ? "--" : kcal.toFixed(1);
+
+  // ป้ายกลางจอ: ต้องแตะกี่เป้า + เวลาของท่า / ผลของท่าที่เพิ่งจบ
+  const alert = $("#dn-alert");
+  const poseS = num(state.pose_s) ? state.pose_s : DANCE_POSE_S;
+  let cls = "yellow", title = "GET READY", text = "Stand where the camera sees your whole body", left = 0;
+  const judged = state.state === "DANCE" && state.phase === "gap" && app.judge?.n === n ? app.judge : null;
+  if (judged) {
+    const [c, word] = JUDGE_TEXT[judged.result] ?? ["grey", "…"];
+    cls = c;
+    title = judged.points ? `${word}  +${judged.points}` : word;
+    text = judged.result === "miss" ? `${touched.length} / ${wanted.length} touched · combo lost` : `combo ×${state.combo ?? 0} · next pose coming`;
+  } else if (state.state === "DANCE") {
+    left = poseLeft(state, app.stateAt ?? now, now);
+    title = wanted.length ? `TOUCH ALL ${wanted.length}!` : "DANCE!";
+    text = `${touched.length} / ${wanted.length} touched · ${left.toFixed(1)} s left`;
+  }
+  alert.className = `hud hud-alert dn-alert ${cls}`;
+  $("#dn-alert-title").textContent = title;
+  $("#dn-alert-text").textContent = text;
+  segbar($("#dn-posebar"), 20, judged ? 20 : Math.ceil((left / poseS) * 20));
+  const flash = $("#dn-flash");
+  const flashOn = !!judged && now - judged.at < 900 && judged.result !== "good";
+  flash.classList.toggle("on", flashOn);
+  flash.classList.toggle("good", flashOn && judged.result === "perfect");
+
+  const nextHtml = [state.next1, state.next2].map((t, i) => (t ? miniCard(t, `POSE ${n + i + 1}`) : "")).join("");
+  const nextBox = $("#dn-next");
+  if (nextBox.dataset.html !== nextHtml) { nextBox.innerHTML = nextHtml; nextBox.dataset.html = nextHtml; }
+  renderDanceTargets(state, now);
+  renderHearts($("#v-dance"));
+  renderCountdown($("#v-dance"));
+  if (state.state === "DANCE") schedule();  // เวลาของท่าเดินทุกเฟรม
+}
+
+// ---- 5b) ผลรอบ JUST DANCE
+function poseTrackHtml(data) {
+  const marks = poseMarks(data);
+  if (!marks.poses.length) return '<div class="empty">No poses recorded for this round</div>';
+  let labelled = -Infinity;
+  return `<div class="bar"></div>${marks.end ? `<div class="played dance" style="width:${marks.end.pct}%"></div>` : ""}
+    ${marks.ticks.map((t) => `<span class="tick" style="left:${t.pct}%">${t.t}s</span>`).join("")}
+    ${marks.poses.map((p) => {
+      const label = p.pct - labelled >= 7;
+      if (label) labelled = p.pct;
+      return `<i class="mark ${p.result}" style="left:${p.pct}%" title="#${p.n} ${p.pose ?? ""} ${p.result.toUpperCase()} +${p.points}"></i>
+        ${label ? `<span class="mlabel" style="left:${Math.min(96, Math.max(3, p.pct))}%">#${p.n}</span>` : ""}`;
+    }).join("")}
+    ${marks.end ? `<div class="end ${marks.end.pct > 85 ? "right" : ""}" style="left:${marks.end.pct}%"><span>END</span></div>` : ""}`;
+}
+
+let lastDanceResKey = "";
+function renderDanceResult() {
+  const { roundId, round, data } = roundData();
+  if (!(round?.pose_log?.length) && Array.isArray(app.latest[T.result]?.pose_log) && app.latest[T.result].round_id === roundId) {
+    data.pose_log = app.latest[T.result].pose_log;
+  }
+  const media = app.latest[T.media]?.round_id === roundId ? app.latest[T.media] : null;
+  const video = round?.video_url ?? media?.video_url ?? null;
+  const kcal = kcalOf(data, roundId);
+  const key = JSON.stringify([roundId, data, video, kcal]);
+  if (key === lastDanceResKey) return;
+  lastDanceResKey = key;
+  const done = !!data.result;
+  const stats = danceStats(data);
+  $("#dr-grade").textContent = data.grade ?? "-";
+  $("#dr-title").textContent = done ? "DANCE COMPLETE!" : "FINISHING…";
+  $("#dr-sub").textContent = done ? `${data.player ?? app.session.player?.name ?? "Player"} · ${causeText({ ...data, mode: "dance" })}` : "Waiting for the result…";
+  $("#dr-score").textContent = num(data.score) ? data.score.toLocaleString("en-US") : "--";
+  const standing = round?.standing;
+  const ribbon = $("#dr-ribbon");
+  ribbon.hidden = !standing;
+  if (standing) {
+    ribbon.textContent = standing.new_record ? (standing.beaten ? `★ NEW RECORD · +${standing.beaten.by_points} over ${standing.beaten.player}` : "★ NEW RECORD · #1 ON THE BOARD")
+      : standing.personal_best ? `★ PERSONAL BEST · RANK #${standing.rank}` : `RANK #${standing.rank}`;
+  }
+  $("#dr-cards").innerHTML = [
+    ["ACCURACY", percent(stats.accuracy), stats.poses ? `${stats.hit} of ${stats.poses} poses` : "poses touched in time"],
+    ["PERFECT/GOOD/MISS", [stats.perfect, stats.good, stats.miss].map((v) => (num(v) ? v : "-")).join("/"),
+      num(stats.avg_time_s) ? `avg ${stats.avg_time_s.toFixed(1)} s to touch all` : "per pose"],
+    ["MAX COMBO", num(data.max_combo) ? `×${data.max_combo}` : "--", "poses in a row"],
+    ["CALORIES", num(kcal) ? kcal.toFixed(1) : "--", "kcal · from wrist motion"],
+    ["HEART RATE", num(data.bpm_avg) || num(data.bpm_max) ? `${num(data.bpm_avg) ? Math.round(data.bpm_avg) : "--"}/${num(data.bpm_max) ? Math.round(data.bpm_max) : "--"}` : "--", "avg / max BPM"],
+  ].map(([label, value, text]) => `<div class="panel card"><div class="label">${esc(label)}</div><div class="v">${esc(value)}</div><p>${esc(text)}</p></div>`).join("");
+  $("#dr-legend").innerHTML = `<span><i class="green"></i>PERFECT ×${stats.perfect ?? 0}</span><span><i class="cyan"></i>GOOD ×${stats.good ?? 0}</span>
+    <span><i class="red"></i>MISS ×${stats.miss ?? 0}</span>`;
+  $("#dr-track").innerHTML = done ? poseTrackHtml(data) : '<div class="empty">The pose timeline appears when the round ends</div>';
+  confettiOn($("#dr-banner"), done ? roundId : null);
+  $("#dr-replay").disabled = !round;
+  $("#dr-status").textContent = video ? "Replay ready · see every pose" : "Waiting for the replay from the Pi…";
 }
 
 // ---- 5) ผลรอบ
@@ -967,6 +1139,24 @@ function beatenText(standing) {
   return standing.personal_best ? "your personal best" : `rank #${standing.rank} on the board`;
 }
 
+const confettiDone = new WeakMap();
+function confettiOn(banner, id) {
+  if (confettiDone.get(banner) === id) return;
+  confettiDone.set(banner, id);
+  $$(".confetti", banner).forEach((c) => c.remove());
+  if (!id) return;
+  const colors = ["#ff3b4e", "#ffc93c", "#47d1ff", "#f4f1e8", "#3be36b"];
+  for (let i = 0; i < 18; i++) {
+    const c = document.createElement("i");
+    c.className = "confetti";
+    c.style.left = `${35 + ((i * 37) % 60)}%`;
+    c.style.top = `${8 + ((i * 29) % 80)}%`;
+    c.style.background = colors[i % colors.length];
+    c.style.transform = `rotate(${(i * 23) % 90}deg)`;
+    banner.append(c);
+  }
+}
+
 let confettiFor = null;
 function confetti(on) {
   const banner = $("#res-banner");
@@ -1092,12 +1282,18 @@ function renderBoard() {
   // overview
   $$("[data-lb]").forEach((x) => x.classList.toggle("active", x.dataset.lb === b.lbMode));
   const sniperBoard = b.lbMode === "sniper";
-  $("#lb-title").textContent = sniperBoard ? "SNIPER · 2 PLAYERS" : "FASTEST FINISH · TOP 7";
-  $("#lb-hint").textContent = sniperBoard ? "Runner vs sniper · updated after every round" : "Wins only · time from GREEN to touching the finish sensor";
+  const danceBoard = b.lbMode === "dance";
+  $("#lb-title").textContent = sniperBoard ? "SNIPER · 2 PLAYERS" : danceBoard ? "JUST DANCE · TOP SCORES" : "FASTEST FINISH · TOP 7";
+  $("#lb-hint").textContent = sniperBoard ? "Runner vs sniper · updated after every round"
+    : danceBoard ? "Best score per dancer · PERFECT 300 · GOOD 100 · combo bonus" : "Wins only · time from GREEN to touching the finish sensor";
   $("#lb").hidden = sniperBoard;
   $("#sb").hidden = !sniperBoard;
   if (sniperBoard) renderSniperBoard(b.sniper);
-  $("#lb").innerHTML = o?.entries?.length ? o.entries.map((e) => `<div class="board-row"><span class="rank">#${e.rank}</span>
+  $("#lb").innerHTML = o?.entries?.length ? o.entries.map((e) => danceBoard
+    ? `<div class="board-row"><span class="rank">#${e.rank}</span>
+      <span class="name">${esc(e.player)}</span><span class="time">${num(e.score) ? e.score.toLocaleString("en-US") : "--"}</span>
+      <span class="bpmx">${e.grade ? `GRADE ${esc(e.grade)}` : ""}${num(e.accuracy) ? ` · ${percent(e.accuracy)} HIT` : ""}</span></div>`
+    : `<div class="board-row"><span class="rank">#${e.rank}</span>
       <span class="name">${esc(e.player)}</span><span class="time">${clock(e.duration_s)}</span>
       <span class="bpmx">${num(e.bpm_max) ? `MAX ${Math.round(e.bpm_max)} BPM` : ""}</span></div>`).join("")
     : '<div class="empty">No wins yet in this mode. Play a round and put your name here.</div>';
@@ -1105,7 +1301,8 @@ function renderBoard() {
     $("#last-label").textContent = `LAST ROUND · ${roundLabel(last.number)}`;
     $("#last-title").textContent = last.mode === "sniper"
       ? `${last.player ?? "GUEST"} vs ${last.sniper ?? "GUEST"} - ${last.result === "WIN" ? "RUNNER WINS" : "SNIPER WINS"}`
-      : `${last.player ?? "GUEST"} - ${last.result === "WIN" ? "WIN" : "GAME OVER"}`;
+      : last.mode === "dance" ? `${last.player ?? "GUEST"} - JUST DANCE ${num(last.score) ? last.score.toLocaleString("en-US") : ""}`
+        : `${last.player ?? "GUEST"} - ${last.result === "WIN" ? "WIN" : "GAME OVER"}`;
     $("#last-text").textContent = causeText(last);
     $("#last-card").style.borderColor = last.result === "WIN" ? "var(--green)" : "var(--red)";
   }
@@ -1123,10 +1320,12 @@ function renderBoard() {
   $("#h-rows").innerHTML = h?.rounds?.length ? h.rounds.map((r) => {
     const win = r.result === "WIN";
     const duel = r.mode === "sniper";
+    const danced = r.mode === "dance";
     const who = duel ? `${esc(r.player ?? "GUEST")} <span class="vsname">vs</span> <span class="red">${esc(r.sniper ?? "GUEST")}</span>` : esc(r.player ?? "GUEST");
     const badge = duel ? `<span class="badge-res ${win ? "runner" : "sniper"}">${win ? "RUNNER" : "SNIPER"}</span>`
-      : `<span class="badge-res ${win ? "win" : "lose"}">${win ? "WIN" : "LOSE"}</span>`;
-    return `<tr><td class="num">${roundLabel(r.number)}${duel ? '<br><span class="mode-tag">SNIPER</span>' : ""}</td>
+      : danced ? `<span class="badge-res dance">${esc(r.grade ? `GRADE ${r.grade}` : "DANCE")}</span>`
+        : `<span class="badge-res ${win ? "win" : "lose"}">${win ? "WIN" : "LOSE"}</span>`;
+    return `<tr><td class="num">${roundLabel(r.number)}${duel ? '<br><span class="mode-tag">SNIPER</span>' : danced ? '<br><span class="mode-tag">DANCE</span>' : ""}</td>
       <td>${who}</td>
       <td>${badge}</td>
       <td class="t">${clock(r.duration_s)}</td><td class="b">${num(r.bpm_max) ? Math.round(r.bpm_max) : "--"}</td>
@@ -1180,8 +1379,9 @@ let lanesKey = "";
 function renderLanes(d) {
   const lanes = $("#d-lanes");
   const key = JSON.stringify([d.round_id, d.shot_log, d.duration_s]);
-  if (key === lanesKey) return;
+  if (key === lanesKey && lanes.dataset.kind === "sniper") return;
   lanesKey = key;
+  lanes.dataset.kind = "sniper";
   const marks = shotMarks(d);
   const out = duelOutcome(d);
   const endPct = marks.end ? marks.end.pct : 100;
@@ -1228,17 +1428,23 @@ function seekRound(t) {
   video.play().catch(() => {});
 }
 
+/** จุดที่กระโดดไปในวิดีโอได้ของรอบ: sniper = นัดที่ยิง, dance = ตอนเริ่มแต่ละท่า */
+function jumpMarks(d) {
+  if (d?.mode === "dance") return poseMarks(d).poses.map((p) => ({ ...p, t: p.t0 }));
+  return d ? shotMarks(d).shots : [];
+}
+
 function updatePlayhead() {
   const d = app.board.detail;
   const lanes = $("#d-lanes");
   const head = $("#d-playhead");
-  if (!d || d.mode !== "sniper" || lanes.hidden || !head) return;
+  if (!d || !["sniper", "dance"].includes(d.mode) || lanes.hidden || !head) return;
   const video = $("#d-video");
   const span = Number(lanes.dataset.span) || SNIPER_LIMIT_S;
   const t = num(video.duration) ? video.currentTime - clipShift(d) : 0;
   const inner = lanes.clientWidth - 100 - 16;
   head.style.left = `${100 + Math.min(1, Math.max(0, t / span)) * inner}px`;
-  const shots = shotMarks(d).shots;
+  const shots = jumpMarks(d);
   const now = shots.filter((s) => s.t <= t + 0.3).at(-1);
   $$("#d-shots .shot-row, #d-lanes .shot").forEach((el) => el.classList.toggle("now", !!now && Number(el.dataset.shot) === now.t && t - now.t < 3));
 }
@@ -1260,13 +1466,17 @@ function renderDetail() {
   for (const id of ["#d-play", "#d-jump", "#d-slow", "#d-prev", "#d-next"]) $(id).disabled = !d.video_url;
 
   const duel = d.mode === "sniper";
-  video.classList.toggle("mirror", duel);  // คลิปเกม 2 กลับซ้าย-ขวาเหมือนภาพตอนเล่น
+  const danced = d.mode === "dance";
+  video.classList.toggle("mirror", duel);  // คลิปเกม 2 กลับซ้าย-ขวาเหมือนภาพตอนเล่น (คลิป dance Pi กลับมาให้แล้ว)
+  if (danced) return renderDanceDetail(d, won, isLast);
   $("#d-replay-label").textContent = duel ? "REPLAY · WHEN WAS THE RUNNER SHOT?" : "REPLAY · WHERE DID YOU MOVE?";
   $("#d-lanes").hidden = !duel;
   $("#d-shots").hidden = !duel;
   $("#d-cause").hidden = duel;
   $("#d-prev").hidden = !duel;
   $("#d-next").hidden = !duel;
+  $("#d-prev").textContent = "◀ PREV SHOT";
+  $("#d-next").textContent = "NEXT SHOT ▶";
   $("#d-jump").textContent = duel ? (won ? "JUMP TO THE END" : "JUMP TO K.O.") : "JUMP TO DECISION";
   if (duel) {
     const out = duelOutcome(d);
@@ -1318,6 +1528,69 @@ function renderDetail() {
   setGrafana(d);
 }
 
+// ---- replay ของรอบ JUST DANCE: เลนเวลา (ทุกท่า สีตามผล) + รายการท่า กดแล้วกระโดดไปตอนเริ่มท่านั้น
+let danceLanesKey = "";
+function renderDanceLanes(d) {
+  const lanes = $("#d-lanes");
+  const key = JSON.stringify([d.round_id, d.pose_log, d.duration_s]);
+  if (key === danceLanesKey && lanes.dataset.kind === "dance") return;
+  danceLanesKey = key;
+  lanes.dataset.kind = "dance";
+  lanesKey = "";  // ให้เลนของ sniper วาดใหม่ถ้าเปิดรอบ sniper ทีหลัง
+  const marks = poseMarks(d);
+  const endPct = marks.end ? marks.end.pct : 100;
+  let labelled = -Infinity;
+  lanes.innerHTML = `<div class="ticks">${marks.ticks.map((t) => `<span style="left:${t.pct}%">${t.t}s</span>`).join("")}</div>
+    <div class="lane"><span class="lane-label">STATE</span><div class="band dance" style="left:0;width:${endPct}%">DANCE</div>
+      ${marks.end ? `<div class="band end" style="left:${endPct}%;width:${Math.max(0, 100 - endPct)}%">END</div>` : ""}</div>
+    <div class="lane shots"><span class="lane-label">POSES</span>
+      ${marks.poses.map((p) => {
+        const label = p.pct - labelled >= 6;
+        if (label) labelled = p.pct;
+        return `<button class="shot ${p.result}" data-shot="${p.t0}" style="left:${p.pct}%" title="#${p.n} ${esc(p.pose ?? "")} ${p.result.toUpperCase()} +${p.points}"></button>
+          ${label ? `<span class="slabel ${p.result}" style="left:${Math.min(97, Math.max(3, p.pct))}%">#${p.n}</span>` : ""}`;
+      }).join("")}</div>
+    <div class="playhead" id="d-playhead" style="left:100px"></div>`;
+  lanes.dataset.span = marks.span;
+}
+
+function poseRowsHtml(d) {
+  const poses = poseMarks(d).poses;
+  if (!poses.length) return '<div class="empty">No poses recorded</div>';
+  return poses.map((p) => {
+    const detail = p.result === "miss" ? `${p.touched ?? 0} / ${p.targets ?? "?"} touched` : `all ${p.targets ?? ""} touched in ${num(p.time_s) ? p.time_s.toFixed(1) : "?"} s`;
+    return `<button class="shot-row ${p.result}" data-shot="${p.t0}"><span class="n">#${p.n}</span>
+      <span class="tag">${p.result.toUpperCase()}</span><div><b>${esc(p.pose ?? "POSE")}</b><span class="sub">${esc(detail)} · +${p.points}</span></div>
+      <span class="t">${p.t0.toFixed(1)} s</span></button>`;
+  }).join("");
+}
+
+function renderDanceDetail(d, won, isLast) {
+  const stats = danceStats(d);
+  $("#d-replay-label").textContent = "REPLAY · EVERY POSE";
+  $("#d-lanes").hidden = false;
+  $("#d-shots").hidden = false;
+  $("#d-cause").hidden = true;
+  $("#d-prev").hidden = false;
+  $("#d-next").hidden = false;
+  $("#d-prev").textContent = "◀ PREV POSE";
+  $("#d-next").textContent = "NEXT POSE ▶";
+  $("#d-jump").textContent = "JUMP TO THE END";
+  $("#d-sub").textContent = [d.player ?? "GUEST", d.ended_at ? new Date(d.ended_at).toLocaleString() : null, "just dance"].filter(Boolean).join(" · ");
+  $("#d-result").textContent = num(d.score) ? `${d.score.toLocaleString("en-US")} PTS` : "JUST DANCE";
+  $("#d-result").style.color = "var(--pink)";
+  $("#d-sentence").textContent = `${d.player ?? "The player"}: ${causeText(d)}${num(d.max_combo) ? ` · max combo ×${d.max_combo}` : ""}.`;
+  $("#d-shots").innerHTML = `<div class="panel-head" style="margin:0"><span class="title-m yellow">POSES</span>
+    <span class="small muted">${stats.perfect ?? 0} perfect · ${stats.good ?? 0} good · ${stats.miss ?? 0} miss</span></div>${poseRowsHtml(d)}`;
+  renderDanceLanes(d);
+  updatePlayhead();
+  $("#d-mini").innerHTML = [
+    ["SCORE", num(d.score) ? d.score.toLocaleString("en-US") : "--", "yellow"], ["ACCURACY", percent(stats.accuracy), "green"],
+    ["CALORIES", num(d.calories_kcal) ? `${d.calories_kcal.toFixed(1)} kcal` : "--", "yellow"], ["MAX BPM", num(d.bpm_max) ? String(Math.round(d.bpm_max)) : "--", "pink"],
+  ].map(([k, v, c]) => `<div><div class="label">${k}</div><div class="v ${c}">${esc(v)}</div></div>`).join("");
+  setGrafana(d);
+}
+
 function setGrafana(d) {
   const grafana = app.config.grafana_url || `http://${location.hostname}:3000/d/rlgl-main`;
   const range = d.started_at && d.ended_at ? `${grafana.includes("?") ? "&" : "?"}from=${d.started_at - 5000}&to=${d.ended_at + 5000}` : "";
@@ -1331,10 +1604,12 @@ function bindEvents() {
   document.addEventListener("click", (e) => { if (e.target.closest("button:not(:disabled)")) sound.play("click"); }, true);
   $("#sound-toggle").addEventListener("click", () => { sound.setEnabled(!sound.enabled); schedule(); });
   // จอ sniper เต็มหน้าต่างอยู่แล้ว ดับเบิลคลิกที่ภาพ = เต็มจอจริง (ซ่อนแถบ browser) กด Esc หรือดับเบิลคลิกอีกครั้งเพื่อออก
-  $("#v-sniper").addEventListener("dblclick", () => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else document.documentElement.requestFullscreen?.().catch(() => {});
-  });
+  for (const id of ["#v-sniper", "#v-dance"]) {
+    $(id).addEventListener("dblclick", () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => {});
+    });
+  }
   $$(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
   $$(".subtab").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.sub === "detail") { const last = app.board.overview?.last; if (last && !app.board.detailId) return openDetail(last.round_id); }
@@ -1385,6 +1660,9 @@ function bindEvents() {
   $("#duel-replay").addEventListener("click", () => { const id = currentRoundId(); if (id) { setTab("board"); openDetail(id); } });
 
   $("#res-again").addEventListener("click", () => { app.dismissed = currentRoundId(); lastSetupKey = ""; schedule(); });
+  $("#dr-again").addEventListener("click", () => { app.dismissed = currentRoundId(); lastSetupKey = ""; schedule(); });
+  $("#dr-board").addEventListener("click", () => { app.board.lbMode = "dance"; setTab("board"); setSub("overview"); });
+  $("#dr-replay").addEventListener("click", () => { const id = currentRoundId(); if (id) { setTab("board"); openDetail(id); } });
   $("#res-board").addEventListener("click", () => { setTab("board"); setSub("overview"); });
   $("#res-replay").addEventListener("click", () => openVideo($("#res-replay").dataset.url));
   $("#tl-replay").addEventListener("click", () => openVideo($("#res-replay").dataset.url));
@@ -1421,8 +1699,8 @@ function bindEvents() {
     $(box).addEventListener("click", (e) => { const t = e.target.closest("[data-shot]")?.dataset.shot; if (t !== undefined) seekRound(Number(t)); });
   }
   const shotNow = () => { const d = app.board.detail; const v = $("#d-video"); return d && num(v.duration) ? v.currentTime - clipShift(d) + 1.5 : 0; };
-  $("#d-prev").addEventListener("click", () => { const s = nearShot(shotMarks(app.board.detail).shots, shotNow(), -1); if (s) seekRound(s.t); });
-  $("#d-next").addEventListener("click", () => { const s = nearShot(shotMarks(app.board.detail).shots, shotNow(), 1); if (s) seekRound(s.t); });
+  $("#d-prev").addEventListener("click", () => { const s = nearShot(jumpMarks(app.board.detail), shotNow(), -1); if (s) seekRound(s.t); });
+  $("#d-next").addEventListener("click", () => { const s = nearShot(jumpMarks(app.board.detail), shotNow(), 1); if (s) seekRound(s.t); });
   $("#d-back").addEventListener("click", () => setSub("history"));
   $("#d-again").addEventListener("click", () => { app.dismissed = currentRoundId(); setTab("live"); });
 
@@ -1434,7 +1712,7 @@ function bindEvents() {
   $("#d-jump").addEventListener("click", () => {
     if (!num(video.duration)) return;
     const d = app.board.detail;
-    if (d?.mode === "sniper" && num(d.duration_s)) return seekRound(d.duration_s);
+    if (["sniper", "dance"].includes(d?.mode) && num(d.duration_s)) return seekRound(d.duration_s);
     video.currentTime = Math.max(0, video.duration - 3);
     video.play().catch(() => {});
   });

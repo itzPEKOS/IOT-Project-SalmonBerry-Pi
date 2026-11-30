@@ -9,6 +9,7 @@
     python -m engine --auto-lights     ไฟสลับเองตามเวลาสุ่ม (ไม่ต้องกดปุ่มเปลี่ยนไฟ)
     python -m engine --sniper-limit 90 sniper: เวลาเล่นต่อรอบ (ค่าเริ่มต้น 60 วิ, red light ใช้ --limit 30)
     python -m engine --auto-fire       sniper: โดนเองทันทีที่ lock ครบ (ค่าเริ่มต้น: lock ครบแล้วกดปุ่ม joystick ยิง)
+    python -m engine --dance-poses 20  JUST DANCE: จำนวนท่าต่อรอบ (ค่าเริ่มต้น 16), --dance-pose 3 = วินาทีต่อท่า
 
 คำสั่งในหน้าต่างนี้: Enter = ปุ่ม joystick (calibrate / เริ่มเล่น / ระหว่างเล่น: สลับไฟ, sniper: ยิง), f = ยิง (sniper), a = ยกเลิกรอบ, t = จำลองแตะเส้นชัย, s = ดูสถานะอุปกรณ์, q = ออก
 """
@@ -55,6 +56,8 @@ def parse_args(env):
     p.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาทีถึงจะ lock ยิงโดนได้")
     p.add_argument("--auto-fire", action="store_true",
                    help="sniper: โดนเองเมื่อลำตัวอยู่ในกรอบครบเวลา ไม่ต้องกดปุ่มยิง (แบบเดิม)")
+    p.add_argument("--dance-poses", type=int, default=16, help="JUST DANCE: จำนวนท่าต่อรอบ")
+    p.add_argument("--dance-pose", type=float, default=3.0, help="JUST DANCE: วินาทีที่ให้แตะเป้าให้ครบต่อท่า")
     p.add_argument("--auto-lights", action="store_true",
                    help="เกม 1: ไฟสลับเองตามเวลาสุ่ม (ค่าเริ่มต้น = คนคุมกดปุ่ม joystick / Enter เปลี่ยนไฟ)")
     p.add_argument("--camera-only", action="store_true",
@@ -96,6 +99,7 @@ class Runner:
                         require=() if args.skip_checks else Config.require,
                         lights="auto" if args.auto_lights else "button",
                         sniper_fire=not args.auto_fire,
+                        dance_poses=max(1, args.dance_poses), dance_pose_s=args.dance_pose,
                         judge=("camera",) if args.camera_only else Config.judge)
         self.engine = Engine(config, publish=self.publish)
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"{DEVICE_ID}-{os.getpid()}")
@@ -145,6 +149,10 @@ class Runner:
             self.last_shots = body["shots"]
             word = "โดน!" if body.get("last_shot") == "hit" else "พลาด"
             say(f"ยิงนัดที่ {body['shots']}: {word}  ชีวิตเหลือ {body.get('lives')}")
+        elif topic == STATE and body.get("last_pose_n") and body["last_pose_n"] != getattr(self, "last_pose", None):
+            self.last_pose = body["last_pose_n"]
+            say(f"ท่าที่ {body['last_pose_n']}/{body.get('poses_total')}: {str(body.get('last_judgement')).upper()} "
+                f"+{body.get('last_points')}  คะแนน {body.get('score')}  combo {body.get('combo')}")
         elif topic == CALIBRATION and body.get("done"):
             checks = "  ".join(f"{name}={body[f'check_{name}']}" for name in SENSORS)
             if body.get("ok"):
@@ -154,7 +162,8 @@ class Runner:
         elif topic == RESULT:
             details = ", ".join(f"{k}={body[k]}" for k in ("duration_s", "caught_part", "caught_score_ratio",
                                                           "caught_red_s", "hits", "shots", "misses", "lives_left",
-                                                          "dodges", "bpm_rest") if k in body)
+                                                          "dodges", "bpm_rest", "score", "grade", "perfect", "good",
+                                                          "max_combo") if k in body)
             say(f"ผล: {body['result']} เพราะ {body['reason']}  {details}")
 
     # ---------- คำสั่งจากคีย์บอร์ด ----------
@@ -229,7 +238,8 @@ class Runner:
             if c.judge == ("camera",):
                 mode.append("ตัดสินจากกล้องอย่างเดียว")
             mode.append(f"เช็ก sensor: {', '.join(c.sensors) or 'ไม่เช็ก'}")
-            mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ (lock {c.lock_limit_s:g} วิ)")
+            mode.append(f"เวลาเล่น red light {c.limit_s:.0f} วิ · sniper {c.sniper_limit_s:.0f} วิ (lock {c.lock_limit_s:g} วิ)"
+                        f" · dance {c.dance_poses} ท่า × {c.dance_pose_s:g} วิ")
             say(" | ".join(mode))
         try:
             while self.running:

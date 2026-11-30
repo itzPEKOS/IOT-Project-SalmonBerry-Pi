@@ -1,6 +1,6 @@
 // ส่วนคำนวณของหน้าเว็บ ไม่แตะ DOM (เทสต์ด้วย node --test tests/frontend/)
 
-export const PLAYING = ["GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER"];
+export const PLAYING = ["GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER", "DANCE"];
 const STATE = "rlgl/game/state";
 const RESULT = "rlgl/game/result";
 const HEART = "rlgl/wrist/heartrate";
@@ -10,6 +10,8 @@ const IMU = "rlgl/wrist/imu";
 export const ROUND_LIMIT_S = 30; // ค่าเริ่มต้นของ game engine (เกม red light)
 export const SNIPER_LIMIT_S = 60; // ค่าเริ่มต้นของ game engine โหมด sniper (--sniper-limit)
 export const SNIPER_LIVES = 3;
+export const DANCE_POSES = 16; // ค่าเริ่มต้นของ game engine โหมด JUST DANCE (--dance-poses)
+export const DANCE_POSE_S = 3.0; // วินาทีต่อท่า (--dance-pose)
 export const CLIP_POST_S = 2; // pi_client.py อัดต่อหลังจบรอบกี่วินาที (--post)
 export const BPM_STALE_MS = 10_000;
 export const CLOSE_CALL = 0.7; // คะแนนเทียบเกณฑ์ที่ถือว่าเฉียด
@@ -41,8 +43,9 @@ export function roundLabel(number) {
 export function screenFor({ connected, state, roundId, dismissedRound, mode }) {
   if (!connected) return "offline";
   if (state === "CALIBRATE" || state === "CALIBRATE_FAILED" || state === "READY") return "calibrate";
-  if (state === "COUNTDOWN") return mode === "sniper" ? "sniper" : "play";
+  if (state === "COUNTDOWN") return mode === "sniper" ? "sniper" : mode === "dance" ? "dance" : "play";
   if (state === "SNIPER") return "sniper";
+  if (state === "DANCE") return "dance";
   if (PLAYING.includes(state)) return "play";
   if (state === "WIN" || state === "GAME_OVER") return dismissedRound === roundId ? "setup" : "result";
   return "setup";
@@ -86,6 +89,8 @@ export function controlsFor({ state, mode, touchOk }) {
       return [{ cmd: "start", label: "GREEN LIGHT", kind: "green", key: "space" }, ...finish, abort];
     case "SNIPER":  // sniper ไม่มีการแตะเส้นชัย: รอดจนหมดเวลา = runner ชนะ
       return [{ cmd: "fire", label: "FIRE ✕", kind: "red", key: "space" }, abort];
+    case "DANCE":  // เต้นจนครบทุกท่า (ไม่มีปุ่มระหว่างเล่น)
+      return [abort];
     default:
       return [];
   }
@@ -101,6 +106,11 @@ export function causeText(round) {
   if (result === "ABORTED") {
     return reason === "camera_lost" ? "Round cancelled · camera lost the player"
       : "Round cancelled · a device went offline";
+  }
+  if (round.mode === "dance") {
+    if (!isNumber(round.score)) return "Dance complete";
+    const { hit, poses } = danceStats(round);
+    return `Score ${round.score.toLocaleString("en-US")} · ${hit ?? 0}/${poses ?? 0} poses${round.grade ? ` · grade ${round.grade}` : ""}`;
   }
   if (round.mode === "sniper") {
     const sniper = round.sniper ? ` ${round.sniper}` : "";
@@ -397,4 +407,77 @@ export function metFromImu(accRmsG, gyroRmsDps) {
 
 export function kcalPerSample(accRmsG, gyroRmsDps, weightKg = 60) {
   return (metFromImu(accRmsG, gyroRmsDps) * weightKg * IMU_SAMPLE_S) / 3600;
+}
+
+// ---------------------------------------------------------------- JUST DANCE
+export const DANCE_PART_LABEL = { lh: "L HAND", rh: "R HAND", lf: "L FOOT", rf: "R FOOT" };
+
+/** ท่าจาก game engine "lh:-0.75:-1.00,rh:..." → [{part, dx, dy}] (dx บวก = ขวาของผู้เล่น หน่วย = ความยาวลำตัว) */
+export function parsePose(text) {
+  if (typeof text !== "string" || !text) return [];
+  return text.split(",").map((item) => item.split(":")).filter((b) => b.length === 3 && DANCE_PART_LABEL[b[0]])
+    .map(([part, dx, dy]) => ({ part, dx: Number(dx), dy: Number(dy) }))
+    .filter((t) => Number.isFinite(t.dx) && Number.isFinite(t.dy));
+}
+
+/** เป้าจาก Pi "lh:x:y:r,..." → [{part, x, y, r}] (0-1 บนภาพที่กลับซ้าย-ขวาแล้ว, r เทียบความกว้างภาพ) */
+export function parseTargets(text) {
+  if (typeof text !== "string" || !text) return [];
+  return text.split(",").map((item) => item.split(":")).filter((b) => b.length === 4 && DANCE_PART_LABEL[b[0]])
+    .map(([part, x, y, r]) => ({ part, x: Number(x), y: Number(y), r: Number(r) }))
+    .filter((t) => [t.x, t.y, t.r].every(Number.isFinite));
+}
+
+/** "lh,rf" → ["lh", "rf"] */
+export function partsOf(text) {
+  return typeof text === "string" ? text.split(",").map((p) => p.trim()).filter((p) => DANCE_PART_LABEL[p]) : [];
+}
+
+/** ตำแหน่งจุดบนการ์ด NEXT (กว้าง w สูง h): กึ่งกลางไหล่อยู่ที่ (w/2, 0.3h) ความยาวลำตัว = 0.22h */
+export function miniPose(text, w = 108, h = 72) {
+  const unit = h * 0.22;
+  return parsePose(text).map((t) => ({
+    part: t.part,
+    x: Math.round(Math.min(w - 6, Math.max(6, w / 2 + t.dx * unit))),
+    y: Math.round(Math.min(h - 6, Math.max(6, h * 0.3 + t.dy * unit))),
+  }));
+}
+
+/** ตัวเลขของรอบ dance: ท่าที่ผ่าน ความแม่น และจำนวนแต่ละผล จาก pose_log ถ้ามี ไม่มีใช้ยอดรวม */
+export function danceStats(round) {
+  const log = Array.isArray(round.pose_log) ? round.pose_log : [];
+  const count = (r) => log.filter((p) => p.result === r).length;
+  const perfect = log.length ? count("perfect") : isNumber(round.perfect) ? round.perfect : null;
+  const good = log.length ? count("good") : isNumber(round.good) ? round.good : null;
+  const miss = log.length ? count("miss") : isNumber(round.misses) ? round.misses : isNumber(round.miss) ? round.miss : null;
+  const poses = log.length ? log.length : isNumber(round.poses) ? round.poses : [perfect, good, miss].every(isNumber) ? perfect + good + miss : null;
+  const hit = isNumber(perfect) && isNumber(good) ? perfect + good : null;
+  const times = log.filter((p) => isNumber(p.time_s)).map((p) => p.time_s);
+  return { perfect, good, miss, poses, hit, accuracy: poses ? hit / poses : null,
+    avg_time_s: times.length ? Math.round((times.reduce((a, b) => a + b, 0) / times.length) * 100) / 100 : null };
+}
+
+/** จุดบนแถบเวลาของแต่ละท่า (เหมือน shotMarks) */
+export function poseMarks(round) {
+  const end = isNumber(round.duration_s) ? round.duration_s : null;
+  const log = Array.isArray(round.pose_log) ? round.pose_log : [];
+  const limit = isNumber(round.limit_s) ? round.limit_s : DANCE_POSES * (DANCE_POSE_S + 0.8);
+  const last = Math.max(end ?? 0, ...log.map((p) => p.t), 0);
+  const span = end === null && !log.length ? limit : Math.max(10, Math.ceil((last + 1) / 10) * 10);
+  const pct = (t) => Math.round((Math.min(span, Math.max(0, t)) / span) * 1000) / 10;
+  const step = span <= 20 ? 2 : span <= 40 ? 5 : 10;
+  return {
+    span,
+    end: end === null ? null : { t: end, pct: pct(end) },
+    // t0 = ตอนเริ่มท่า (ใช้กระโดดในวิดีโอ): ตัดสิน t ลบเวลาที่ใช้แตะ (miss = ทั้งท่า)
+    poses: log.map((p, i) => ({ ...p, n: p.n ?? i + 1, pct: pct(p.t),
+      t0: Math.max(0, Math.round((p.t - (isNumber(p.time_s) ? p.time_s : DANCE_POSE_S)) * 10) / 10) })),
+    ticks: Array.from({ length: Math.floor(span / step) + 1 }, (_, i) => ({ t: i * step, pct: pct(i * step) })),
+  };
+}
+
+/** เวลาที่เหลือของท่า: pose_left_s ตอนได้ข้อความ ลบเวลาที่ผ่านไปตั้งแต่นั้น */
+export function poseLeft(state, receivedMs, nowMs) {
+  if (!state || state.phase !== "pose" || !isNumber(state.pose_left_s)) return 0;
+  return Math.max(0, state.pose_left_s - (nowMs - receivedMs) / 1000);
 }

@@ -42,7 +42,7 @@ BACKEND_STATUS = f"rlgl/status/{BACKEND_ID}"
 SCREEN_STATUS = f"rlgl/status/{SCREEN_ID}"
 GAME_CMD = "rlgl/cmd/game"  # หน้าเว็บสั่ง game engine: calibrate / เริ่ม / เปลี่ยนไฟ / ยกเลิก
 OWN_TOPICS = {SUMMARY, MEDIA, MODE, BACKEND_STATUS, SCREEN_STATUS, GAME_CMD}
-GameMode = Literal["rlgl", "sniper"]
+GameMode = Literal["rlgl", "sniper", "dance"]
 # start = ปุ่มเดียวกับ joystick (calibrate / เริ่มเล่น / เปลี่ยนไฟ), touch = แตะเส้นชัยแทน sensor
 SERVER_PATHS = ("/api", "/clips", "/dev", "/ws", "/docs", "/redoc", "/openapi", "/sfx")  # ไม่ใช่ไฟล์หน้าเว็บ
 ROUND_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")

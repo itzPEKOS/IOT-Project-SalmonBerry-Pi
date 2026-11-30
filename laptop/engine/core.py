@@ -11,6 +11,10 @@
              ไม่มีการแตะเส้นชัย: sniper ยิงโดนครบ 3 ชีวิต = GAME_OVER (sniper ชนะ), หมดเวลา = WIN (runner รอด)
              คนคุมเล็งกล้องด้วย joystick, Pi บอกว่าลำตัวอยู่ในกรอบนานแค่ไหน (lock_s) แล้วคนคุมกดปุ่มยิง:
              lock ครบ lock_limit_s (0.5 วิ) ตอนกด = โดน (−1 ชีวิต), ยังไม่ครบ = พลาด (sniper_fire=False = ยิงเองเมื่อ lock ครบ)
+โหมด dance (JUST DANCE): DANCE → WIN (reason complete) เมื่อครบทุกท่า
+             แต่ละท่ามีเป้า 2-4 จุด (lh/rh = มือซ้าย/ขวา, lf/rf = เท้าซ้าย/ขวา) ตำแหน่งเทียบกับตัวผู้เล่น (หน่วย = ความยาวลำตัว)
+             Pi วางเป้าบนภาพตามตัวผู้เล่นตอนเริ่มท่า แล้วรายงานว่าแตะเป้าไหนแล้วทาง rlgl/dance/touch
+             แตะครบภายในครึ่งแรกของเวลาท่า = PERFECT, ครบก่อนหมดเวลา = GOOD, ไม่ครบ = MISS (combo หาย)
 WIN / GAME_OVER ค้างจนรอบถัดไปเริ่ม ยกเลิกรอบ (ABORTED) แล้วกลับ IDLE ทันที
 
 เวลาทั้งหมดเป็นวินาทีจาก clock() (ค่าเริ่มต้น time.time) และรอบเดินด้วยการเรียก tick() ถี่ๆ (เช่น 20 ครั้ง/วินาที)
@@ -30,11 +34,12 @@ IMU = "rlgl/wrist/imu"
 HEARTRATE = "rlgl/wrist/heartrate"
 BUTTON = "rlgl/station/button"
 AIM = "rlgl/sniper/aim"
+DANCE_TOUCH = "rlgl/dance/touch"
 CMD = "rlgl/cmd/game"
 STATUS_PREFIX = "rlgl/status/"
-SUBSCRIPTIONS = [MODE, VISION, FINISH, DISTANCE, IMU, HEARTRATE, BUTTON, AIM, CMD, STATUS_PREFIX + "+"]
+SUBSCRIPTIONS = [MODE, VISION, FINISH, DISTANCE, IMU, HEARTRATE, BUTTON, AIM, DANCE_TOUCH, CMD, STATUS_PREFIX + "+"]
 
-MODES = ("rlgl", "sniper")
+MODES = ("rlgl", "sniper", "dance")
 # สคริปต์บน Pi รายงานสถานะเป็น rlgl/status/pi (pi_client.py) ตาม contract คือ gateway-01 รับทั้งสองชื่อ
 CAMERA_IDS = ("pi", "gateway-01")
 STATION_ID = "station-01"
@@ -44,10 +49,47 @@ DEFAULT_REQUIRE = ("backend-01", "web-01", "pi")
 # sensor ที่เช็กตอน calibrate: imu, heart = ESP ข้อมือ / camera = Pi / distance, touch = ESP เส้นชัย (finish-01)
 # station = ESP สถานี (joystick, servo)
 SENSORS = ("imu", "heart", "camera", "distance", "touch", "station")
-PLAYING = ("GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER")
+PLAYING = ("GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER", "DANCE")
 ACTIVE = ("CALIBRATE", "CALIBRATE_FAILED", "READY", "COUNTDOWN", *PLAYING)
 BPM_MIN, BPM_MAX = 45, 180
 EPS = 1e-3  # กันเวลาทศนิยมคลาดนิดเดียว (epoch วินาทีมีเลขหลักใหญ่) แล้วเปลี่ยนไฟช้าไปหนึ่ง tick
+
+# ---------- JUST DANCE ----------
+# เป้าของแต่ละท่า: (ส่วนของร่างกาย, dx, dy) วัดจากกึ่งกลางไหล่ หน่วย = ความยาวลำตัว (ไหล่ → สะโพก)
+# dx บวก = ขวาของจอที่กลับซ้าย-ขวาแล้ว (= ขวาของผู้เล่น), dy บวก = ลงล่าง · สะโพกอยู่ราว dy 1.0 เท้าอยู่ราว dy 2.6
+# lh / rh = มือซ้าย / ขวา (ข้อมือ), lf / rf = เท้าซ้าย / ขวา (ข้อเท้า)
+DANCE_PARTS = ("lh", "rh", "lf", "rf")
+DANCE_POSES = (
+    ("HANDS UP", (("lh", -0.75, -1.0), ("rh", 0.75, -1.0))),
+    ("T-POSE", (("lh", -1.3, 0.0), ("rh", 1.3, 0.0))),
+    ("DISCO R", (("rh", 0.8, -1.0), ("lh", -0.6, 0.9))),
+    ("DISCO L", (("lh", -0.8, -1.0), ("rh", 0.6, 0.9))),
+    ("STEP R", (("rf", 1.0, 2.5), ("rh", 1.3, 0.0))),
+    ("STEP L", (("lf", -1.0, 2.5), ("lh", -1.3, 0.0))),
+    ("STAR L", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("lf", -0.9, 2.5))),
+    ("STAR R", (("lh", -1.0, -0.8), ("rh", 1.0, -0.8), ("rf", 0.9, 2.5))),
+    ("KNEE R", (("rf", 0.3, 1.9), ("lh", -0.9, -0.6))),
+    ("KNEE L", (("lf", -0.3, 1.9), ("rh", 0.9, -0.6))),
+    ("BIG X", (("lh", -1.0, -0.9), ("rh", 1.0, -0.9), ("lf", -0.9, 2.5), ("rf", 0.9, 2.5))),
+    ("LOW", (("lh", -0.7, 1.3), ("rh", 0.7, 1.3))),
+)
+DANCE_POINTS = {"perfect": 300, "good": 100}
+DANCE_PARTIAL = 25  # MISS: ได้คะแนนปลอบใจต่อเป้าที่แตะแล้ว
+
+
+def pose_text(targets):
+    """เป้าของท่า → ข้อความ "lh:-0.75:-1.00,rh:0.75:-1.00" (contract ใช้ JSON ชั้นเดียว)"""
+    return ",".join(f"{part}:{dx:.2f}:{dy:.2f}" for part, dx, dy in targets)
+
+
+def dance_grade(score, poses):
+    """เกรดจากคะแนนเทียบคะแนนเต็ม (PERFECT ทุกท่า ไม่รวมโบนัส combo)"""
+    full = DANCE_POINTS["perfect"] * max(1, poses)
+    ratio = score / full
+    for grade, at in (("S", 1.2), ("A", 0.9), ("B", 0.65), ("C", 0.4)):
+        if ratio >= at:
+            return grade
+    return "D"
 
 
 @dataclass
@@ -81,6 +123,10 @@ class Config:
     #         "auto" = สลับเองตามเวลาสุ่ม green_s / red_s
     lights: str = "button"
     judge: tuple = ("camera", "imu")  # ใช้อะไรตัดสินการขยับตอนไฟแดง ("camera",) = กล้องอย่างเดียว
+    dance_poses: int = 16            # dance: จำนวนท่าต่อรอบ
+    dance_pose_s: float = 3.0        # dance: เวลาแตะเป้าให้ครบต่อท่า
+    dance_gap_s: float = 0.8         # dance: พักโชว์ผล (PERFECT / GOOD / MISS) ก่อนท่าถัดไป
+    dance_perfect: float = 0.5       # dance: ครบภายในสัดส่วนนี้ของ dance_pose_s = PERFECT
 
 
 def _number(value):
@@ -131,6 +177,15 @@ class Engine:
         self.aim, self.aim_at = None, None
         self.last_dodge = None
         self.dodge_armed = True
+        self.dance_order = []   # ลำดับท่าของรอบ (index ใน DANCE_POSES)
+        self.pose_n = 0         # ท่าที่กำลังเล่น (เริ่ม 1)
+        self.pose_phase = None  # "pose" = กำลังแตะ, "gap" = โชว์ผล
+        self.pose_t0 = self.pose_end = None
+        self.pose_touched = {}  # ส่วนที่แตะแล้ว → วินาทีจากเริ่มท่า
+        self.score = self.combo = self.max_combo = 0
+        self.judged = {"perfect": 0, "good": 0, "miss": 0}
+        self.pose_log = []      # [{"n", "t", "pose", "result", "touched", "targets", "time_s", "points"}] ใช้วาด replay
+        self.last_judgement = self.last_points = None
 
     def _clear_sensor_counts(self):
         self.bpm_rest = []
@@ -170,6 +225,8 @@ class Engine:
                 self.touched = True
         elif topic == AIM:
             self._on_aim(payload, now)
+        elif topic == DANCE_TOUCH:
+            self._on_dance_touch(payload, now)
 
     def _same_round(self, payload):
         round_id = payload.get("round_id")
@@ -277,6 +334,88 @@ class Engine:
         self.lives -= 1
         self._send_state()  # contract: ส่งทันทีเมื่อโดนยิง
 
+    # ---------- JUST DANCE ----------
+
+    def _pose(self, n=None):
+        """(ชื่อ, เป้า) ของท่าที่ n (เริ่ม 1) None = เกินจำนวนท่า"""
+        n = self.pose_n if n is None else n
+        if not 1 <= n <= len(self.dance_order):
+            return None
+        return DANCE_POSES[self.dance_order[n - 1]]
+
+    def _dance_begin(self, now):
+        count = max(1, int(self.c.dance_poses))
+        order = [0]  # ท่าแรกง่าย ๆ: ยกมือสองข้าง
+        while len(order) < count:
+            options = [i for i in range(len(DANCE_POSES)) if i != order[-1]]
+            order.append(self.rng.choice(options))
+        self.dance_order = order
+        self._next_pose(now)
+
+    def _next_pose(self, now):
+        self.pose_n += 1
+        self.pose_phase = "pose"
+        self.pose_t0, self.pose_end = now, now + self.c.dance_pose_s
+        self.pose_touched = {}
+        self._send_state()
+
+    def _on_dance_touch(self, payload, now):
+        if self.state != "DANCE" or self.pose_phase != "pose" or not self._same_round(payload):
+            return
+        if payload.get("pose_n") is not None and payload.get("pose_n") != self.pose_n:
+            return  # ข้อความของท่าก่อนหน้าที่มาถึงช้า
+        pose = self._pose()
+        wanted = {part for part, _, _ in pose[1]}
+        touched = {p.strip() for p in str(payload.get("touched") or "").split(",") if p.strip()}
+        new = (touched & wanted) - set(self.pose_touched)
+        if not new:
+            return
+        for part in sorted(new):
+            self.pose_touched[part] = round(now - self.pose_t0, 2)
+        if set(self.pose_touched) >= wanted:
+            self._judge_pose(now, complete=True)
+        else:
+            self._send_state()  # หน้าเว็บเปลี่ยนเป้าที่แตะแล้วเป็นสีเขียวทันที
+
+    def _judge_pose(self, now, complete):
+        pose = self._pose()
+        took = now - self.pose_t0
+        if complete:
+            result = "perfect" if took <= self.c.dance_pose_s * self.c.dance_perfect + EPS else "good"
+            self.combo += 1
+            self.max_combo = max(self.max_combo, self.combo)
+            points = round(DANCE_POINTS[result] * (1 + min(self.combo - 1, 10) / 10))
+        else:
+            result = "miss"
+            self.combo = 0
+            points = DANCE_PARTIAL * len(self.pose_touched)
+        self.score += points
+        self.judged[result] += 1
+        self.last_judgement, self.last_points = result, points
+        t = round(now - self.play_t0, 1) if self.play_t0 is not None else 0.0
+        self.pose_log.append({"n": self.pose_n, "t": t, "pose": pose[0], "result": result,
+                              "touched": len(self.pose_touched), "targets": len(pose[1]),
+                              "time_s": round(took, 2) if complete else None, "points": points})
+        self.pose_phase = "gap"
+        self.pose_end = now + self.c.dance_gap_s
+        self._send_state()
+
+    def _dance_tick(self, now):
+        """เดินเวลาของโหมด dance คืน True ถ้ารอบจบแล้ว"""
+        if self.pose_end is None or now < self.pose_end - EPS:
+            return False
+        if self.pose_phase == "pose":
+            self._judge_pose(now, complete=False)
+            return False
+        if self.pose_n >= len(self.dance_order):
+            self._end("WIN", "complete")
+            return True
+        self._next_pose(now)
+        return False
+
+    def _dance_limit(self):
+        return max(1, int(self.c.dance_poses)) * (self.c.dance_pose_s + self.c.dance_gap_s)
+
     # ---------- เช็ก sensor ----------
 
     def _sensor_ok(self, name, now):
@@ -340,6 +479,8 @@ class Engine:
             return True, self.round_id
         if self.state == "SNIPER" and self.c.sniper_fire:
             return self._fire()  # ระหว่าง sniper ปุ่ม joystick = ยิง
+        if self.state == "DANCE":
+            return False, "กำลังเต้นอยู่ (กด ABORT เพื่อยกเลิกรอบ)"
         if self.state in ("GREEN_LIGHT", "TRANSITION", "RED_LIGHT") and self._button_lights():
             return self._toggle_light()
         if self.state not in ("IDLE", "WIN", "GAME_OVER", "CALIBRATE_FAILED"):
@@ -433,6 +574,8 @@ class Engine:
 
     def _judge(self, now):
         """ตัดสินแพ้ชนะ คืน True ถ้ารอบจบแล้ว"""
+        if self.state == "DANCE":
+            return self._dance_tick(now)
         if self.state == "RED_LIGHT" and (self.caught or self.imu_moved):
             reason = "both" if self.caught and self.imu_moved else "camera" if self.caught else "imu"
             self._end("GAME_OVER", reason)
@@ -463,6 +606,10 @@ class Engine:
             self.play_t0 = self.clock()
             if self.round_mode == "sniper":
                 self._set("SNIPER")
+            elif self.round_mode == "dance":
+                self.state = "DANCE"
+                self.phase_end = None
+                self._dance_begin(self.play_t0)
             elif self._button_lights():
                 self._set("GREEN_LIGHT")  # ค้างไว้จนคนคุมกดปุ่ม
             else:
@@ -477,6 +624,8 @@ class Engine:
     def _limit(self):
         """เวลาเล่นของรอบนี้: sniper ใช้ sniper_limit_s, red light ใช้ limit_s"""
         mode = self.round_mode if self.round_id else self.mode
+        if mode == "dance":
+            return self._dance_limit()
         return self.c.sniper_limit_s if mode == "sniper" else self.c.limit_s
 
     def _elapsed(self):
@@ -500,6 +649,8 @@ class Engine:
             if self.shot_log:
                 body["last_shot_t"] = self.shot_log[-1]["t"]
             body.update(lock_limit_s=self.c.lock_limit_s, fire_cooldown_s=self.c.fire_cooldown_s)
+        if self.round_id and self.round_mode == "dance":
+            body.update(self._dance_fields(now))
         if self.state == "COUNTDOWN":
             # หน้าเว็บใช้ starts_in_s คำนวณเวลาไฟเขียว: intro_s แรกเป็น animation แล้วนับ count_s ถอยหลัง
             body.update(starts_in_s=round(max(0.0, self.phase_end - now), 1), intro_s=self.c.intro_s,
@@ -509,6 +660,25 @@ class Engine:
         body.update(extra)
         self.publish(STATE, body, qos=1, retain=True)
         self.next_state_at = now + 1.0
+
+    def _dance_fields(self, now):
+        body = {"score": self.score, "combo": self.combo, "max_combo": self.max_combo,
+                "perfect": self.judged["perfect"], "good": self.judged["good"], "miss": self.judged["miss"],
+                "poses_total": max(1, int(self.c.dance_poses)), "pose_s": self.c.dance_pose_s,
+                "pose_gap_s": self.c.dance_gap_s, "perfect_s": round(self.c.dance_pose_s * self.c.dance_perfect, 2)}
+        pose = self._pose() if self.state == "DANCE" else None
+        if pose:
+            wanted = [part for part, _, _ in pose[1]]
+            body.update(pose_n=self.pose_n, pose_name=pose[0], pose=pose_text(pose[1]), phase=self.pose_phase,
+                        pose_left_s=round(max(0.0, self.pose_end - now), 2) if self.pose_end else 0.0,
+                        touched=",".join(p for p in wanted if p in self.pose_touched))
+            for k in (1, 2):  # ท่าถัดไปสองท่า (หน้าเว็บโชว์ NEXT)
+                nxt = self._pose(self.pose_n + k)
+                body[f"next{k}"] = pose_text(nxt[1]) if nxt else ""
+        if self.last_judgement:
+            body.update(last_judgement=self.last_judgement, last_points=self.last_points,
+                        last_pose_n=self.pose_log[-1]["n"] if self.pose_log else None)
+        return body
 
     def _send_calibration(self, progress, done, checks=None):
         now = self.clock()
@@ -541,6 +711,12 @@ class Engine:
                 body["caught_part"] = body["part"] = part
             if _number(score):
                 body["caught_score_ratio"] = body["score"] = round(score, 2)
+        if self.round_mode == "dance":
+            done = len(self.pose_log)
+            body.update(score=self.score, perfect=self.judged["perfect"], good=self.judged["good"],
+                        misses=self.judged["miss"], max_combo=self.max_combo, poses=done,
+                        poses_total=max(1, int(self.c.dance_poses)), limit_s=self._dance_limit(),
+                        grade=dance_grade(self.score, done), pose_log=list(self.pose_log))
         if self.round_mode == "sniper":
             body.update(hits=self.hits, dodges=self.dodges, lives_left=self.lives, limit_s=self._limit(),
                         shots=self.shots if self.c.sniper_fire else len(self.shot_log),

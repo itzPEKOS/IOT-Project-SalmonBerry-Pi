@@ -3,6 +3,7 @@
     python simulate.py --rounds 3                 # สุ่มผลแต่ละรอบ
     python simulate.py --rounds 1 --scenario win
     python simulate.py --mode sniper --scenario hits
+    python simulate.py --mode dance --scenario mixed   # JUST DANCE: ใช้กติกาจริงของ game engine (engine/core.py)
     python simulate.py --backend http://127.0.0.1:8000   # ส่งคลิปทดสอบเข้า backend หลังจบแต่ละรอบ (ต้องมี ffmpeg)
     python simulate.py --fake-backend             # ส่ง summary แทน ใช้เฉพาะตอนไม่ได้เปิด backend
     python simulate.py --via-backend http://127.0.0.1:8000 --mode follow --rounds 5
@@ -26,7 +27,8 @@ import uuid
 import paho.mqtt.client as mqtt
 
 DEVICES = ["wrist-01", "station-01", "gateway-01"]
-SCENARIOS = {"rlgl": ["win", "camera", "imu", "timeout"], "sniper": ["win", "hits", "timeout"]}
+SCENARIOS = {"rlgl": ["win", "camera", "imu", "timeout"], "sniper": ["win", "hits", "timeout"],
+             "dance": ["great", "mixed", "sloppy"]}
 BODY_PARTS = ["head", "left_arm", "right_arm", "torso", "left_leg", "right_leg"]
 SNIPER_LIVES, LOCK_LIMIT_S = 3, 0.5  # lock 0.5 วิ ตามค่าเริ่มต้นของ game engine
 
@@ -240,7 +242,61 @@ class Round:
         return hit
 
     def play(self):
+        if self.mode == "dance":
+            return self.play_dance()
         return self.play_sniper() if self.mode == "sniper" else self.play_rlgl()
+
+    def play_dance(self):
+        """JUST DANCE: ใช้ Engine จริงเป็นคนให้คะแนน (ไม่ต้องเปิด game engine แยก) จำลอง Pi ที่วางเป้าและรายงานการแตะ
+        great = แตะครบเร็วเกือบทุกท่า, mixed = มีช้าและพลาดบ้าง, sloppy = พลาดบ่อย"""
+        import sys
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+        from engine.core import DANCE_TOUCH, MODE, Config, Engine, pose_text
+
+        clock = {"t": time.time()}
+        engine = Engine(Config(calib_s=5.0, sensors=(), require=(), dance_poses=12),
+                        publish=lambda topic, body, qos=0, retain=False: self.d.send("game-01", topic, body, qos, retain),
+                        clock=lambda: clock["t"])
+        engine.message(MODE, {"mode": "dance"})
+        engine.command("start")
+        self.round_id = str(engine.round_id)
+        chance, fastest, slowest = {"great": (0.95, 0.5, 1.4), "mixed": (0.8, 0.7, 2.6), "sloppy": (0.55, 1.0, 3.2)}[self.scenario]
+        plan, tick = {}, 0
+        while engine.state != "WIN" and tick < 20 * 600:
+            tick += 1
+            if engine.state == "READY":
+                engine.command("start")
+            dancing = engine.state == "DANCE"
+            acc = abs(random.gauss(0.45, 0.12)) if dancing else abs(random.gauss(0.04, 0.015))
+            gyro = abs(random.gauss(140, 40)) if dancing else abs(random.gauss(3, 1.2))
+            self.d.send("wrist-01", "rlgl/wrist/imu",
+                        {"acc_rms": round(acc * 0.7, 3), "acc_peak": round(acc, 3), "gyro_rms": round(gyro, 1)})
+            if tick % 20 == 0:
+                self.bpm += ((128 if dancing else 80) - self.bpm) * 0.2 + random.gauss(0, 2)
+                self.d.send("wrist-01", "rlgl/wrist/heartrate", {"bpm": int(min(180, max(45, self.bpm)))})
+                self.d.send("gateway-01", "rlgl/gateway/vision", {"event": "heartbeat", "player_seen": 1, "fps": 18.0})
+            if dancing and engine.pose_phase == "pose" and tick % 2 == 0:
+                pose = engine._pose()
+                if engine.pose_n not in plan:
+                    plan[engine.pose_n] = {part: random.uniform(fastest, slowest) if random.random() < chance else None
+                                           for part, _, _ in pose[1]}
+                took = clock["t"] - engine.pose_t0
+                touched = [p for p, at in plan[engine.pose_n].items() if at is not None and took >= at]
+                # ตำแหน่งเป้าบนภาพที่กลับซ้าย-ขวาแล้ว: กึ่งกลางไหล่ (0.5, 0.31) ลำตัวยาว 100 px บนภาพ 640×480
+                targets = []
+                for item in pose_text(pose[1]).split(","):
+                    part, dx, dy = item.split(":")
+                    x = min(max(320 + float(dx) * 100, 35), 605) / 640
+                    y = min(max(150 + float(dy) * 100, 35), 445) / 480
+                    targets.append(f"{part}:{x:.3f}:{y:.3f}:0.055")
+                msg = {"round_id": engine.round_id, "pose_n": engine.pose_n, "touched": ",".join(touched),
+                       "targets": ",".join(targets), "player_seen": 1}
+                self.d.send("gateway-01", DANCE_TOUCH, msg)
+                engine.message(DANCE_TOUCH, msg)
+            engine.tick()
+            time.sleep(0.05 / self.speed)
+            clock["t"] += 0.05
+        return "WIN", "complete"
 
     def calibrate(self):
         started = int(time.time() * 1000)
@@ -349,9 +405,9 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=1883)
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--mode", choices=["rlgl", "sniper", "follow"], default="rlgl")
+    parser.add_argument("--mode", choices=["rlgl", "sniper", "dance", "follow"], default="rlgl")
     parser.add_argument("--scenario", default="random",
-                        help="rlgl: win camera imu timeout / sniper: win hits timeout / random")
+                        help="rlgl: win camera imu timeout / sniper: win hits timeout / dance: great mixed sloppy / random")
     parser.add_argument("--speed", type=float, default=1.0, help="2 = ส่งเร็วขึ้นสองเท่า")
     parser.add_argument("--fake-backend", action="store_true")
     parser.add_argument("--backend", help="URL ของ backend เพื่อส่งคลิปทดสอบหลังจบรอบ")
@@ -363,7 +419,7 @@ def main():
         parser.error("ใช้ --backend หรือ --fake-backend อย่างใดอย่างหนึ่ง (ไม่งั้น summary จะซ้ำ)")
     if args.mode == "follow" and not backend:
         parser.error("--mode follow ต้องใช้คู่กับ --backend หรือ --via-backend")
-    known = set(SCENARIOS["rlgl"]) | set(SCENARIOS["sniper"]) | {"random"}
+    known = set().union(*SCENARIOS.values()) | {"random"}
     if args.scenario not in known:
         parser.error(f"--scenario ต้องเป็นหนึ่งใน {sorted(known)}")
     clips = bool(args.backend) or bool(args.via_backend and shutil.which("ffmpeg"))

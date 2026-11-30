@@ -434,3 +434,42 @@ test("calories from the wrist use the same numbers as the backend", () => {
     [0.1, 150, 3.75], [0.1, 900, 4.5], [null, "x", 1.3]]) close(metFromImu(acc, gyro), met);
   close(kcalPerSample(0.43, 0, 60), 0.005);
 });
+
+// ---------------------------------------------------------------- JUST DANCE
+import { causeText as causeText2, controlsFor as controlsFor2, danceStats, miniPose, parsePose, parseTargets, partsOf, poseLeft,
+  poseMarks, screenFor as screenFor2 } from "../../frontend/js/logic.js";
+
+test("dance: screens and controls", () => {
+  assert.equal(screenFor2({ connected: true, state: "DANCE" }), "dance");
+  assert.equal(screenFor2({ connected: true, state: "COUNTDOWN", mode: "dance" }), "dance");
+  assert.deepEqual(controlsFor2({ state: "DANCE" }).map((c) => c.cmd), ["abort"]);
+});
+
+test("dance: pose and target strings from the engine and the Pi", () => {
+  assert.deepEqual(parsePose("lh:-0.75:-1.00,rh:0.75:-1.00,xx:1:1,bad"), [{ part: "lh", dx: -0.75, dy: -1 }, { part: "rh", dx: 0.75, dy: -1 }]);
+  assert.deepEqual(parseTargets("lh:0.383:0.104:0.055,rf:x:1:1"), [{ part: "lh", x: 0.383, y: 0.104, r: 0.055 }]);
+  assert.deepEqual(partsOf("lh, rf,zz"), ["lh", "rf"]);
+  assert.deepEqual(parsePose(null), []);
+  const mini = miniPose("lh:-0.75:-1.00,rf:1.00:2.50");
+  assert.ok(mini[0].x < 54 && mini[0].y < 21.6 && mini[1].x > 54 && mini[1].y > 50);
+});
+
+test("dance: stats, marks and cause text", () => {
+  const round = { mode: "dance", result: "WIN", score: 725, grade: "B", duration_s: 11.4, pose_log: [
+    { n: 1, t: 1.2, result: "perfect", time_s: 1.2, points: 300 }, { n: 2, t: 6.6, result: "miss", time_s: null, points: 25 },
+    { n: 3, t: 8.9, result: "good", time_s: 1.9, points: 100 }] };
+  const stats = danceStats(round);
+  assert.deepEqual([stats.perfect, stats.good, stats.miss, stats.poses, stats.hit], [1, 1, 1, 3, 2]);
+  assert.equal(stats.avg_time_s, 1.55);
+  const marks = poseMarks(round);
+  assert.equal(marks.span, 20);
+  assert.deepEqual(marks.poses.map((p) => p.t0), [0, 3.6, 7]);
+  assert.equal(causeText2(round), "Score 725 · 2/3 poses · grade B");
+  assert.equal(danceStats({ perfect: 2, good: 1, misses: 1 }).poses, 4);
+});
+
+test("dance: pose time left counts down from the last state message", () => {
+  assert.equal(poseLeft({ phase: "pose", pose_left_s: 3 }, 1000, 2500), 1.5);
+  assert.equal(poseLeft({ phase: "gap", pose_left_s: 3 }, 1000, 1000), 0);
+  assert.equal(poseLeft({ phase: "pose", pose_left_s: 1 }, 0, 5000), 0);
+});

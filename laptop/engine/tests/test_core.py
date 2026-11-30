@@ -3,8 +3,8 @@ import random
 
 import pytest
 
-from engine.core import (AIM, BUTTON, CALIBRATION, CMD, DISTANCE, FINISH, HEARTRATE, IMU, MODE, RESULT, STATE,
-                         VISION, Config, Engine)
+from engine.core import (AIM, BUTTON, CALIBRATION, CMD, DANCE_POSES, DANCE_TOUCH, DISTANCE, FINISH, HEARTRATE, IMU,
+                         MODE, RESULT, STATE, SUBSCRIPTIONS, VISION, Config, Engine, dance_grade)
 
 START_T = 1795686400.0
 
@@ -885,3 +885,105 @@ def test_a_red_light_result_has_no_sniper_fields():
     to_green(engine, clock, out)
     engine.command("abort")
     assert "shot_log" not in result(out) and "lives_left" not in result(out)
+
+
+# ---------- โหมด JUST DANCE ----------
+
+def dance_round(**overrides):
+    engine, clock, out = make(**{"dance_poses": 4, "dance_pose_s": 3.0, "dance_gap_s": 0.8, **overrides})
+    engine.message(MODE, {"mode": "dance"})
+    round_id = start(engine, clock, out)
+    run(engine, clock, 5.05)
+    assert engine.state == "READY"
+    engine.command("start")
+    run(engine, clock, 5.0)
+    assert engine.state == "DANCE"
+    return engine, clock, out, round_id
+
+
+def wanted(body):
+    return [t.split(":")[0] for t in body["pose"].split(",")]
+
+
+def touch(engine, round_id, parts, pose_n=None):
+    engine.message(DANCE_TOUCH, {"round_id": round_id, "pose_n": pose_n if pose_n is not None else engine.pose_n,
+                                 "touched": ",".join(parts)})
+
+
+def test_dance_topic_is_subscribed_and_the_first_pose_is_hands_up():
+    assert DANCE_TOUCH in SUBSCRIPTIONS
+    engine, _, out, _ = dance_round()
+    body = sent(out, STATE)[-1]
+    assert (body["state"], body["mode"], body["pose_n"], body["poses_total"]) == ("DANCE", "dance", 1, 4)
+    assert body["pose_name"] == "HANDS UP" and wanted(body) == ["lh", "rh"]
+    assert body["phase"] == "pose" and body["pose_left_s"] == 3.0 and body["touched"] == ""
+    assert body["next1"] and body["score"] == 0 and body["limit_s"] == 4 * 3.8
+
+
+def test_touching_every_target_fast_is_perfect_and_builds_a_combo():
+    engine, clock, out, round_id = dance_round()
+    run(engine, clock, 0.5)
+    touch(engine, round_id, ["lh"])
+    assert sent(out, STATE)[-1]["touched"] == "lh"  # ส่งทันทีที่แตะเป้าแรก
+    touch(engine, round_id, ["lh", "rh"])
+    body = sent(out, STATE)[-1]
+    assert (body["last_judgement"], body["last_points"], body["combo"], body["perfect"]) == ("perfect", 300, 1, 1)
+    assert body["phase"] == "gap"
+    run(engine, clock, 0.85)
+    assert engine.pose_n == 2 and engine.pose_phase == "pose"
+    run(engine, clock, 0.2)
+    touch(engine, round_id, wanted(sent(out, STATE)[-1]))
+    body = sent(out, STATE)[-1]
+    assert (body["last_judgement"], body["combo"], body["last_points"]) == ("perfect", 2, 330)  # combo bonus +10%
+
+
+def test_late_touch_is_good_and_timeout_is_miss_that_resets_the_combo():
+    engine, clock, out, round_id = dance_round()
+    run(engine, clock, 2.0)  # เกินครึ่งของ 3 วิ
+    touch(engine, round_id, ["lh", "rh"])
+    assert engine.last_judgement == "good" and engine.score == 100 and engine.combo == 1
+    run(engine, clock, 0.85)
+    first = wanted(sent(out, STATE)[-1])[0]
+    touch(engine, round_id, [first])
+    run(engine, clock, 3.05)
+    assert engine.last_judgement == "miss" and engine.combo == 0
+    assert engine.score == 100 + 25  # แตะได้ 1 เป้า = คะแนนปลอบใจ 25
+    assert engine.pose_log[-1]["touched"] == 1 and engine.pose_log[-1]["time_s"] is None
+
+
+def test_touches_for_an_old_pose_or_another_round_are_ignored():
+    engine, clock, out, round_id = dance_round()
+    touch(engine, round_id, ["lh", "rh"], pose_n=7)
+    touch(engine, "999", ["lh", "rh"])
+    assert engine.pose_touched == {} and engine.score == 0
+
+
+def test_the_round_ends_with_a_result_and_pose_log_after_the_last_pose():
+    engine, clock, out, round_id = dance_round(dance_poses=3)
+    for _ in range(3):
+        run(engine, clock, 0.3)
+        touch(engine, round_id, wanted(sent(out, STATE)[-1]))
+        run(engine, clock, 0.85)
+    result = sent(out, RESULT)[-1]
+    assert (result["result"], result["reason"], result["mode"]) == ("WIN", "complete", "dance")
+    assert (result["perfect"], result["good"], result["misses"], result["max_combo"], result["poses"]) == (3, 0, 0, 3, 3)
+    assert result["score"] == 300 + 330 + 360 and result["grade"] == "A"
+    assert [p["n"] for p in result["pose_log"]] == [1, 2, 3]
+    assert all(p["result"] == "perfect" and p["points"] > 0 for p in result["pose_log"])
+    assert engine.state == "WIN"
+
+
+def test_the_joystick_does_nothing_while_dancing_and_abort_works():
+    engine, clock, out, round_id = dance_round()
+    ok, why = engine.command("start")
+    assert not ok and engine.state == "DANCE"
+    assert engine.command("abort")[0] and engine.state == "IDLE"
+
+
+def test_dance_grade_and_pose_library_are_reachable():
+    assert dance_grade(0, 16) == "D" and dance_grade(300 * 16, 16) == "A" and dance_grade(6000, 16) == "S"
+    for name, targets in DANCE_POSES:
+        assert 2 <= len(targets) <= 4, name
+        assert len({p for p, _, _ in targets}) == len(targets), name
+        for part, dx, dy in targets:
+            assert part in ("lh", "rh", "lf", "rf") and abs(dx) <= 1.4 and -1.1 <= dy <= 2.6, name

@@ -613,3 +613,86 @@ table.history td.cause.lose { color: var(--red); }
 .hud-bottom .segbar { height: 24px; gap: 3px; }
 @media (max-width: 1100px) { .hud-alert { top: 130px; } }
 .hud-bottom .segbar i.hot { background: #4a1c26; }
+
+/* ===================== เกม 3 JUST DANCE: ภาพเต็มจอ + เป้าที่ต้องแตะ + HUD (Figma "Just Dance — Live") ===================== */
+.game-picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .game-picker { grid-template-columns: 1fr; } }
+.game-card.active[data-mode="dance"] .game-icon { border-color: var(--pink); }
+.game-card.active .game-tag.pink { background: var(--pink); }
+#v-dance.dance-full { position: fixed; inset: 0; z-index: 40; gap: 0; background: #000; }
+.dance-full .scope { position: absolute; inset: 0; min-height: 0; border: none; background: #000; }
+.dance-full .scope .placeholder { padding-bottom: 0; justify-content: center; }
+.dance-targets { position: absolute; inset: 0; z-index: 6; pointer-events: none; }  /* เหนือ HUD: เป้าบนจอสำคัญที่สุด */
+/* เป้า: วงสีตามข้าง (ซ้าย = ฟ้า, ขวา = ชมพู) ไอคอนมือ / เท้า ป้ายชื่อใต้วง · แตะแล้ว = เขียว, หมดเวลา = แดง */
+.dt { position: absolute; width: var(--d); height: var(--d); transform: translate(-50%, -50%); --c: var(--cyan); color: var(--text); }
+.dt.r { --c: var(--pink); }
+.dt .ring { position: absolute; inset: 0; border-radius: 50%; border: 3px dashed var(--c); opacity: .75; animation: dt-pulse 1s ease-in-out infinite; }
+.dt .disc { position: absolute; inset: 13%; border-radius: 50%; border: 5px solid var(--c); background: color-mix(in srgb, var(--c) 30%, transparent);
+  box-shadow: 3px 3px 0 var(--border-dark); display: flex; align-items: center; justify-content: center; }
+.dt svg { width: 44%; height: auto; }
+.dt .tag { position: absolute; top: 100%; left: 50%; transform: translate(-50%, 2px); padding: 5px 8px; background: var(--c); color: var(--inverse);
+  font-family: var(--pixel); font-size: 11px; white-space: nowrap; border: 2px solid var(--border-dark); }
+.dt.hit { --c: var(--green); } .dt.hit .ring { display: none; }
+.dt.hit .disc { background: var(--green); color: var(--inverse); animation: dt-pop .3s steps(3); }
+.dt.miss { --c: var(--red); } .dt.miss .ring { display: none; }
+.dt.miss .disc { background: rgba(10, 11, 23, .85); border-style: dashed; color: var(--red); } .dt.miss svg { opacity: .6; }
+@keyframes dt-pulse { 50% { transform: scale(1.08); opacity: .4; } }
+@keyframes dt-pop { from { transform: scale(1.35); } }
+.dn-player { align-items: flex-start; }
+.dn-who { display: flex; gap: 10px; }
+.dn-tag { font-family: var(--pixel); font-size: 13px; padding: 7px 10px; background: var(--yellow); color: var(--inverse); }
+.dn-score { align-items: flex-end; gap: 4px; }
+.dn-score > b { font-family: var(--body); font-weight: 700; font-size: 44px; line-height: 1; color: var(--yellow); }
+.dn-combo { display: flex; align-items: baseline; gap: 10px; }
+.dn-combo b { font-family: var(--pixel); font-weight: normal; font-size: 18px; color: var(--pink); }
+.dn-alert { min-width: 340px; }
+.dn-alert .segbar { width: 100%; height: 12px; gap: 3px; margin-top: 4px; }
+.dn-alert .segbar i { background: rgba(14, 15, 31, .22); } .dn-alert .segbar i.on { background: var(--inverse); }
+.dn-alert.cyan { background: rgba(71, 209, 255, .95); }
+.hud-bl { left: 20px; bottom: 20px; align-items: stretch; }
+.hud-bl .heart-row { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; padding: 12px 18px; }
+.hud-bl .bpm { font-size: 34px; }
+.hud-next { left: 50%; bottom: 20px; transform: translateX(-50%); flex-direction: row; align-items: center; gap: 14px; }
+.hud-next:has(.dn-next:empty) { display: none; }
+.dn-next { display: flex; gap: 14px; }
+.dn-mini { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.dn-mini .card { position: relative; width: 108px; height: 72px; background: var(--bg-inset); border: 2px solid var(--border-light); overflow: hidden; }
+.dn-mini .card i { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; border: 2px solid var(--border-dark); background: var(--cyan); }
+.dn-mini .card i.r { background: var(--pink); } .dn-mini .card i.f { border-radius: 0; }
+.dn-mini .card .body { position: absolute; left: 51px; top: 22px; width: 6px; height: 16px; background: rgba(143, 147, 201, .7); }
+.dn-mini .card .head { position: absolute; left: 50px; top: 10px; width: 8px; height: 8px; background: rgba(143, 147, 201, .7); }
+.hud-br { right: 20px; bottom: 20px; align-items: flex-end; }
+.hud-br .ops { margin: 0; }
+.dn-counts { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.dn-counts div { display: flex; gap: 12px; align-items: baseline; }
+.dn-counts b { font-size: 22px; min-width: 2ch; text-align: right; }
+.hit-flash.good { box-shadow: inset 0 0 0 14px var(--green), inset 0 0 160px rgba(59, 227, 107, .45); }
+@media (max-width: 1100px) { .hud-next { display: none; } .dn-alert { min-width: 0; } }
+
+/* ผลรอบ JUST DANCE */
+.result-banner.dance { background: var(--pink); }
+.dr-grade { flex: none; width: 116px; height: 116px; display: flex; align-items: center; justify-content: center; font-family: var(--pixel); font-size: 64px;
+  color: var(--yellow); background: var(--bg-base); border: 6px solid var(--border-dark); box-shadow: var(--shadow-s); }
+.shot-track .mark.perfect { width: 18px; height: 18px; background: var(--green); }
+.shot-track .mark.good { width: 16px; height: 16px; background: var(--cyan); }
+.shot-track .mark.miss { background: var(--red); }
+.shot-track .played.dance { background: rgba(255, 92, 138, .35); }
+.shot-legend i.green { background: var(--green); } .shot-legend i.pink { background: var(--pink); }
+.lanes .band.dance { background: rgba(255, 92, 138, .4); }
+.lanes .shot.perfect { width: 20px; height: 20px; background: var(--green); }
+.lanes .shot.good { width: 18px; height: 18px; background: var(--cyan); }
+.lanes .shot.miss { background: var(--red); }
+.lanes .slabel.perfect { color: var(--green); } .lanes .slabel.miss { color: var(--red); }
+.shot-row.perfect { border-color: var(--green); } .shot-row.good { border-color: var(--cyan); } .shot-row.miss { border-color: var(--red); }
+.shot-row.perfect .tag { background: var(--green); } .shot-row.good .tag { background: var(--cyan); } .shot-row.miss .tag { background: var(--red); }
+.badge-res.dance { background: var(--pink); color: var(--inverse); }
+.shot-row.perfect .tag, .shot-row.good .tag, .shot-row.miss .tag { color: var(--inverse); }
+.shot-row.perfect .n { color: var(--green); } .shot-row.miss .n { color: var(--red); }
+.shot-row.now { border-color: var(--yellow); }
+#dr-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1100px) { #dr-cards { grid-template-columns: 1fr 1fr; } }
+/* สามเกม: การ์ดแคบลง ตัวหนังสือเล็กลงหน่อย */
+.game-card { gap: 18px; padding: 18px 20px; }
+.game-card.active { padding: 16px 18px; }
+.game-text b { font-size: clamp(14px, 1.3vw, 20px); }
+.game-icon { width: 92px; height: 92px; }

@@ -44,6 +44,11 @@
           <span class="game-text"><b>SNIPER</b><i class="game-tag red">2 PLAYERS</i></span>
           <span class="radio" aria-hidden="true"></span>
         </button>
+        <button class="game-card" data-mode="dance" role="radio">
+          <span class="game-icon" data-sprite="dancer" data-scale="6"></span>
+          <span class="game-text"><b>JUST DANCE</b><i class="game-tag pink">1 PLAYER</i></span>
+          <span class="radio" aria-hidden="true"></span>
+        </button>
       </div>
       <div class="panel names-panel">
         <!-- red light: ผู้เล่นคนเดียว -->
@@ -163,6 +168,50 @@
       </div>
     </section>
 
+    <!-- 4b) JUST DANCE: ภาพกล้องเต็มจอ (Pi กลับซ้าย-ขวาให้แล้ว) เป้าที่ต้องแตะ + HUD ซ้อนบนภาพ (Figma "Just Dance — Live") -->
+    <section id="v-dance" class="view dance-full" hidden>
+      <div class="cd-overlay" hidden></div>
+      <div class="scope" data-stream>
+        <div class="dance-targets" id="dn-targets"></div>
+        <div class="hit-flash" id="dn-flash"></div>
+      </div>
+      <!-- บนซ้าย: ผู้เล่น + ท่าที่เท่าไหร่ -->
+      <div class="hud hud-tl dn-player">
+        <div class="dn-who"><span class="label cyan" id="dn-name">PLAYER</span><span class="label">· JUST DANCE</span></div>
+        <span class="dn-tag" id="dn-pose">POSE - / -</span>
+        <span class="hud-small" id="dn-pose-name"></span>
+      </div>
+      <!-- บนกลาง: เวลาที่เหลือ -->
+      <div class="hud hud-tc">
+        <div class="hud-time" id="dn-time">--:--</div>
+        <div class="segbar" id="dn-timebar"></div>
+      </div>
+      <!-- บนขวา: คะแนน + combo -->
+      <div class="hud hud-tr dn-score">
+        <span class="label">SCORE</span>
+        <b id="dn-score">0</b>
+        <div class="dn-combo"><span class="label">COMBO</span><b id="dn-combo">×0</b></div>
+      </div>
+      <!-- ใต้เวลา: ต้องทำอะไร / ผลของท่า + เวลาของท่านี้ -->
+      <div class="hud hud-alert yellow dn-alert" id="dn-alert">
+        <span id="dn-alert-title">GET READY</span><small id="dn-alert-text"></small>
+        <div class="segbar" id="dn-posebar"></div>
+      </div>
+      <!-- ล่างซ้าย: ชีพจร + แคลอรี (จาก IMU ข้อมือ) -->
+      <div class="hud-col hud-bl">
+        <div class="hud heart-row" data-heart data-compact></div>
+        <div class="hud hud-kcal"><span class="label">CALORIES</span><b id="dn-kcal">--</b><span class="label">KCAL</span></div>
+      </div>
+      <!-- ล่างกลาง: ท่าถัดไป -->
+      <div class="hud hud-next"><span class="label">NEXT</span><div class="dn-next" id="dn-next"></div></div>
+      <!-- ล่างขวา: PERFECT / GOOD / MISS + ปุ่ม -->
+      <div class="hud hud-br">
+        <div class="dn-counts" id="dn-counts"></div>
+        <div class="ops" data-ops></div>
+        <span class="label cyan">DBL-CLICK · FULL SCREEN</span>
+      </div>
+    </section>
+
     <!-- 5) ผลรอบ -->
     <section id="v-result" class="view" hidden>
       <div class="result-banner win" id="res-banner">
@@ -194,6 +243,30 @@
         <span class="small muted" id="res-video-status">Waiting for the replay from the Pi…</span>
       </div>
     </section>
+    <!-- 5b) ผลรอบ JUST DANCE: คะแนน เกรด และผลทุกท่า -->
+    <section id="v-dres" class="view" hidden>
+      <div class="result-banner win dance" id="dr-banner">
+        <span class="dr-grade" id="dr-grade">-</span>
+        <div>
+          <h2 id="dr-title">DANCE COMPLETE!</h2>
+          <div id="dr-sub" class="small" style="margin-top:8px"></div>
+          <span class="ribbon" id="dr-ribbon" hidden></span>
+        </div>
+        <div class="right"><div class="label">SCORE</div><div class="t" id="dr-score">0</div></div>
+      </div>
+      <div class="cards" id="dr-cards"></div>
+      <div class="panel">
+        <div class="panel-head"><span class="label yellow">POSE TIMELINE</span><div class="shot-legend" id="dr-legend"></div></div>
+        <div class="shot-track pose-track" id="dr-track"></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="dr-again">▶ PLAY AGAIN</button>
+        <button class="btn" id="dr-board">VIEW SCOREBOARD</button>
+        <button class="btn" id="dr-replay" disabled>◉ WATCH REPLAY</button>
+        <span class="small muted" id="dr-status">Waiting for the replay from the Pi…</span>
+      </div>
+    </section>
+
     <!-- 6) ผลรอบ sniper: ใครชนะ -->
     <section id="v-duel" class="view" hidden>
       <div class="vs-banner">
@@ -237,6 +310,7 @@
           <div class="filters" id="lb-modes">
             <button class="filter active" data-lb="rlgl">RED LIGHT</button>
             <button class="filter" data-lb="sniper">SNIPER</button>
+            <button class="filter" data-lb="dance">JUST DANCE</button>
           </div>
         </div>
         <div class="board-list" id="lb"></div>
@@ -303,6 +377,7 @@
             <button class="filter active" data-hmode="">ALL MODES</button>
             <button class="filter" data-hmode="rlgl">RED LIGHT</button>
             <button class="filter" data-hmode="sniper">SNIPER</button>
+            <button class="filter" data-hmode="dance">JUST DANCE</button>
           </div>
         </div>
         <table class="history">

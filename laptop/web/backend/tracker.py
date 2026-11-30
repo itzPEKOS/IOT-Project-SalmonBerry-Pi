@@ -16,8 +16,8 @@ VISION = "rlgl/gateway/vision"
 DISTANCE = "rlgl/gateway/distance"
 
 BPM_MIN, BPM_MAX = 45, 180
-# SNIPER = กำลังเล่นโหมด sniper (ไม่มีไฟเขียว/แดง)
-PLAYING = {"GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER"}
+# SNIPER = กำลังเล่นโหมด sniper, DANCE = กำลังเล่น JUST DANCE (ไม่มีไฟเขียว/แดง)
+PLAYING = {"GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER", "DANCE"}
 # ผู้เล่นเริ่มเดินทันทีที่ไฟเขียว และค่าจากข้อมืออาจมาถึงก่อน state ใหม่ (คนละอุปกรณ์)
 # สรุปรอบจึงไม่นับค่าข้อมือที่มาถึงภายในช่วงนี้ก่อนเปลี่ยนจากไฟแดงเป็นไฟเขียว
 GREEN_EDGE_MARGIN_S = 0.2

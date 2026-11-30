@@ -28,6 +28,9 @@ pi_client.py: งานฝั่ง Pi (gateway) สำหรับโหมด 
                                 ภาพสดระบายพื้นที่ที่ยิงโดนได้บนตัว: เขียว = ยังไม่แตะ, เหลือง = กำลังนับ, แดง = lock ครบ
                                 ยิง: คนคุมกดปุ่ม joystick → game engine ดูข้อความนี้ล่าสุด lock ครบ = โดน ไม่ครบ = พลาด
                                 (engine --auto-fire = โดนเองเมื่อ lock ครบ) โดนแล้วต้องหลุดก่อนถึงโดนนัดถัดไป
+    rlgl/dance/touch     QoS 0  โหมด JUST DANCE (state DANCE) ~10 ครั้ง/วินาที และทันทีที่แตะเป้าใหม่: pose_n, touched ("lh,rf" = เป้าที่แตะแล้ว),
+                                targets ("lh:x:y:r,..." ตำแหน่งเป้าบนภาพที่กลับซ้าย-ขวาแล้ว 0-1, r = รัศมีเทียบความกว้างภาพ), player_seen
+                                ภาพทั้งรอบ dance กลับซ้าย-ขวาเหมือนกระจก (หน้าเว็บไม่ต้องกลับอีก) คลิปวาดเป้า + ผลแต่ละท่าลงภาพ
     rlgl/status/<device_id>  QoS 1 retain  status = online / offline (offline ส่งโดย broker อัตโนมัติถ้าหลุด = LWT)
 รับ:
     rlgl/game/state      {"state": "CALIBRATE" | "GREEN_LIGHT" | "TRANSITION" | "RED_LIGHT" | "WIN" | "GAME_OVER" | "IDLE", "round_id": "r012"}
@@ -73,7 +76,8 @@ except ImportError:
     mqtt = None
 
 STATE_COLOR = {"GREEN_LIGHT": (0, 200, 0), "TRANSITION": (0, 200, 255), "RED_LIGHT": (0, 0, 255),
-               "CALIBRATE": (255, 160, 0), "GAME_OVER": (0, 0, 255), "WIN": (0, 200, 0), "SNIPER": (60, 60, 220)}
+               "CALIBRATE": (255, 160, 0), "GAME_OVER": (0, 0, 255), "WIN": (0, 200, 0), "SNIPER": (60, 60, 220),
+               "DANCE": (200, 80, 180)}
 
 
 # ---------------------------------------------------------------- camera
@@ -449,6 +453,134 @@ class SniperAim:
             cx, cy = map(int, self.point)
             cv2.circle(img, (cx, cy), 9, color, 3)
             cv2.circle(img, (cx, cy), 2, color, -1)
+
+
+class DanceTargets:
+    """โหมด JUST DANCE: วางเป้าของท่าบนภาพตามตัวผู้เล่น แล้วดูว่าข้อมือ / ข้อเท้าแตะเป้าไหนแล้ว (game engine เป็นคนให้คะแนน)
+    engine ส่งท่ามาใน rlgl/game/state: pose_n, pose = "lh:dx:dy,rh:dx:dy" (หน่วย = ความยาวลำตัว วัดจากกึ่งกลางไหล่,
+    dx บวก = ขวาของผู้เล่น, dy บวก = ลงล่าง) Pi วางเป้าตามตำแหน่งและขนาดตัวตอนเริ่มท่า เป้าไม่เลื่อนตามตัวระหว่างท่า
+    แตะ = ข้อมือ (มือ) หรือข้อเท้า (เท้า) ที่โมเดลมั่นใจ >= min_conf เข้าไปในวงเป้า (รัศมี radius × ความยาวลำตัว) แตะแล้วนับค้าง
+    ภาพของรอบ dance กลับซ้าย-ขวาเหมือนกระจก (ภาพสดและคลิป) ตำแหน่งเป้าที่ส่งออกเป็นพิกัดบนภาพที่กลับแล้ว (0-1)"""
+    JOINT = {"lh": "l_wrist", "rh": "r_wrist", "lf": "l_ankle", "rf": "r_ankle"}
+    SIDE = {"l": (255, 209, 71), "r": (138, 92, 255)}   # BGR: ฟ้า = ซ้าย, ชมพู = ขวา
+    TOUCHED = (107, 227, 59)                            # BGR: เขียว = แตะแล้ว
+    SHOULDERS = [JOINTS.index(n) for n in ("l_shoulder", "r_shoulder")]
+    HIPS = [JOINTS.index(n) for n in ("l_hip", "r_hip")]
+
+    def __init__(self, radius=0.35, min_radius_px=22.0, min_conf=0.4, rate_hz=10.0):
+        self.radius, self.min_radius_px, self.min_conf = radius, min_radius_px, min_conf
+        self.period = 1.0 / rate_hz
+        self.anchor = None  # (x, y, ความยาวลำตัว) ล่าสุดที่เห็น ใช้ตอนเริ่มท่าแล้วมองไม่เห็นตัว
+        self.reset()
+
+    def reset(self):
+        self.pose_n, self.targets, self.touched = None, [], []
+        self.info, self.judgement = "", ""
+        self.next_pub, self.last = 0.0, None
+
+    def body_anchor(self, cur):
+        """(กึ่งกลางไหล่ x, y, ความยาวลำตัว) ในพิกัดภาพดิบ หรือ None ถ้าไม่เห็นไหล่"""
+        if cur is None:
+            return None
+        xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
+        sh = [j for j in self.SHOULDERS if conf[j] >= self.min_conf]
+        hp = [j for j in self.HIPS if conf[j] >= self.min_conf]
+        if not sh:
+            return None
+        ax, ay = xy[sh].mean(axis=0)
+        if hp:
+            scale = float(np.linalg.norm(xy[sh].mean(axis=0) - xy[hp].mean(axis=0)))
+        elif len(sh) == 2:
+            scale = float(np.linalg.norm(xy[sh[0]] - xy[sh[1]]) * 1.6)
+        else:
+            return None
+        return (float(ax), float(ay), scale) if scale > 8 else None
+
+    def set_pose(self, pose_n, text, cur, shape):
+        """เริ่มท่าใหม่: แปลงเป้าเป็นตำแหน่งบนภาพ (ภาพดิบ: ขวาของผู้เล่นอยู่ซ้ายของภาพ)"""
+        h, w = shape[:2]
+        anchor = self.body_anchor(cur) or self.anchor or (w / 2, h * 0.3, h * 0.25)
+        self.anchor = anchor
+        ax, ay, scale = anchor
+        r = max(self.min_radius_px, self.radius * scale)
+        self.pose_n, self.targets, self.touched = pose_n, [], []
+        for item in str(text or "").split(","):
+            bits = item.split(":")
+            if len(bits) != 3 or bits[0] not in self.JOINT:
+                continue
+            try:
+                dx, dy = float(bits[1]), float(bits[2])
+            except ValueError:
+                continue
+            x = min(max(ax - dx * scale, r), w - r)
+            y = min(max(ay + dy * scale, r), h - r)
+            self.targets.append({"part": bits[0], "x": x, "y": y, "r": r})
+        self.next_pub = 0.0
+
+    def update(self, t, cur, shape):
+        """เรียกทุกเฟรมตอน DANCE คืนข้อความ rlgl/dance/touch ที่ควรส่งตอนนี้ หรือ None"""
+        h, w = shape[:2]
+        if cur is not None:
+            seen = self.body_anchor(cur)
+            if seen:
+                self.anchor = seen
+        new = False
+        if cur is not None and self.targets:
+            xy, conf = np.asarray(cur[0], float), np.asarray(cur[1], float)
+            for tg in self.targets:
+                if tg["part"] in self.touched:
+                    continue
+                j = JOINTS.index(self.JOINT[tg["part"]])
+                if conf[j] >= self.min_conf and np.hypot(xy[j][0] - tg["x"], xy[j][1] - tg["y"]) <= tg["r"]:
+                    self.touched.append(tg["part"])
+                    new = True
+        if self.pose_n is None:
+            return None
+        msg = {"pose_n": self.pose_n, "touched": ",".join(self.touched), "player_seen": int(cur is not None),
+               "targets": ",".join(f"{tg['part']}:{1 - tg['x'] / w:.3f}:{tg['y'] / h:.3f}:{tg['r'] / w:.3f}"
+                                   for tg in self.targets)}
+        self.last = msg
+        if new or t >= self.next_pub:
+            self.next_pub = t + self.period
+            return msg
+        return None
+
+    def on_state(self, msg):
+        """ข้อความบนคลิป: ท่าที่เท่าไหร่ และผลของท่าล่าสุด"""
+        name = msg.get("pose_name") or ""
+        self.info = f"POSE {msg.get('pose_n', '-')}/{msg.get('poses_total', '-')} {name}   SCORE {msg.get('score', 0)}"
+        if msg.get("last_judgement") and msg.get("phase") == "gap":
+            self.judgement = f"{str(msg['last_judgement']).upper()} +{msg.get('last_points', 0)}  COMBO x{msg.get('combo', 0)}"
+        elif msg.get("phase") == "pose":
+            self.judgement = ""
+
+    def draw(self, img, mirrored=True):
+        """วาดเป้าบนภาพ (mirrored = ภาพกลับซ้าย-ขวาแล้ว): มือ = วงกลม, เท้า = สี่เหลี่ยม, แตะแล้ว = เขียวทึบ"""
+        w = img.shape[1]
+        for tg in self.targets:
+            x = int(round(w - tg["x"] if mirrored else tg["x"]))
+            y, r = int(round(tg["y"])), int(round(tg["r"]))
+            done = tg["part"] in self.touched
+            color = self.TOUCHED if done else self.SIDE[tg["part"][0]]
+            hand = tg["part"].endswith("h")
+            overlay = img.copy()
+            if hand:
+                cv2.circle(overlay, (x, y), r, color, -1, cv2.LINE_AA)
+            else:
+                cv2.rectangle(overlay, (x - r, y - r), (x + r, y + r), color, -1)
+            cv2.addWeighted(overlay, 0.85 if done else 0.3, img, 0.15 if done else 0.7, 0, dst=img)
+            if hand:
+                cv2.circle(img, (x, y), r, color, 4, cv2.LINE_AA)
+            else:
+                cv2.rectangle(img, (x - r, y - r), (x + r, y + r), color, 4)
+
+    def draw_info(self, img):
+        h = img.shape[0]
+        if self.info:
+            put(img, self.info, 62, (255, 255, 255), 0.6)
+        if self.judgement:
+            color = (0, 0, 255) if self.judgement.startswith("MISS") else (107, 227, 59)
+            put(img, self.judgement, 92, color, 0.8)
 
 
 class SimGame:
@@ -980,6 +1112,8 @@ class App:
         a = self.args
         link = SimGame(a.calib, a.sim_win, mode=a.sim_mode) if a.sim else Link(a)
         aim = SniperAim(box_w=a.box_w, box_h=a.box_h, limit=a.lock_limit, mode=a.aim_mode, margin=a.hit_margin)
+        dance = DanceTargets(radius=a.dance_radius)
+        mode = None  # โหมดของรอบ (จาก rlgl/game/state) รอบ dance ภาพกลับซ้าย-ขวา
         mq = None if a.sim else link
         det = MotionDetector(DetectorConfig(k_sigma=a.k))
         up = Uploader(a, mq)
@@ -1013,6 +1147,13 @@ class App:
 
                 # ----- game state from engine (or --sim)
                 msg = link.take_state()
+                if msg and msg.get("mode"):
+                    mode = msg["mode"]
+                if msg and msg.get("state") == "DANCE":
+                    if msg.get("pose_n") and msg.get("pose_n") != dance.pose_n:
+                        dance.set_pose(msg["pose_n"], msg.get("pose"), cur, frame.shape)
+                        print(f"  pose {msg['pose_n']}/{msg.get('poses_total')}: {msg.get('pose_name')}  ({msg.get('pose')})")
+                    dance.on_state(msg)
                 if msg and state == "SNIPER" and msg.get("state") in ("SNIPER", "GAME_OVER", "WIN"):
                     # game engine เป็นคนตัดสินว่ายิงโดน: ดูจำนวน hits / shots ใน state
                     hits, shots = msg.get("hits"), msg.get("shots")
@@ -1047,10 +1188,12 @@ class App:
                         caught = None
                     if new == "SNIPER" or state == "SNIPER":
                         aim.reset()
+                    if state == "DANCE" and new != "DANCE":
+                        dance.reset()
                     print(f"state: {state} → {new}  (round {rid})")
                     state = new
                     if rec is not None:
-                        if new in ("CALIBRATE", "GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER"):
+                        if new in ("CALIBRATE", "GREEN_LIGHT", "TRANSITION", "RED_LIGHT", "SNIPER", "DANCE"):
                             rec.start(now, rid)  # เริ่มอัดตอนเกมเริ่ม (ถ้าอัดรอบนี้อยู่แล้วไม่ทำอะไร)
                         elif new in ("GAME_OVER", "WIN"):
                             res = link.take_result() or msg
@@ -1094,6 +1237,10 @@ class App:
                             if rec is not None:
                                 rec.hit(now, {"round_id": rid, "part": aim.part, "joint": None, "score": None})
                             link.hit()
+                if state == "DANCE":
+                    dance_msg = dance.update(now, cur, frame.shape)
+                    if dance_msg is not None and mq:
+                        mq.publish("rlgl/dance/touch", dance_msg, qos=0)
                 if r.triggered:
                     caught = {"part": r.part, "joint": r.joint, "score": r.score}
                     if rec is not None:
@@ -1108,7 +1255,22 @@ class App:
                     aim.draw_zones(vis)  # พื้นที่ที่ยิงโดนได้ ระบายใต้โครงร่าง
                 draw_mp_all(vis, pose.all_points)
                 connected = bool(mq and mq.connected) or a.sim
-                if state == "SNIPER":
+                dance_round = mode == "dance" and state not in (None, "IDLE")
+                if dance_round:
+                    # รอบ dance: ภาพกลับซ้าย-ขวาเหมือนกระจกทั้งรอบ (calibrate ถึงหน้าผล) ข้อความที่วาดทีหลังจึงอ่านได้ปกติ
+                    # ภาพสด: โครงร่างอย่างเดียว (หน้าเว็บวาดเป้าและ HUD เอง) · คลิป: + เป้า + ท่า / คะแนน / ผลของท่า
+                    vis = cv2.flip(vis, 1)
+                    rec_img = vis.copy()
+                    if state == "DANCE":
+                        dance.draw(rec_img)
+                    draw_overlay(rec_img, state, det, r, None, caught, fps, infer_ms, connected)
+                    dance.draw_info(rec_img)
+                    if a.stream_box:
+                        if state == "DANCE":
+                            dance.draw(vis)
+                        draw_overlay(vis, state, det, r, None, caught, fps, infer_ms, connected)
+                        dance.draw_info(vis)
+                elif state == "SNIPER":
                     # คลิปที่อัด: แถบสถานะ + hit box + แถบ lock ครบ
                     # ภาพสด: โครงร่าง + พื้นที่ที่ยิงโดนได้ (หน้าเว็บวาด crosshair, วงเล็ง และป้ายสถานะทับเองอยู่แล้ว)
                     rec_img = vis.copy()
@@ -1128,6 +1290,8 @@ class App:
                              "part": r.part, "joint": r.joint, "moved": r.moved}
                     if state == "SNIPER" and aim.last:
                         fmeta.update(in_box=aim.last["in_box"], lock_s=aim.last["lock_s"], part=aim.last["part"])
+                    if state == "DANCE" and dance.last:
+                        fmeta.update(pose_n=dance.last["pose_n"], touched=dance.last["touched"])
                     rec.add(now, rec_img, fmeta)
                     rec.poll(now)
                 with self.lock:
@@ -1138,6 +1302,7 @@ class App:
                                    "mqtt": bool(mq and mq.connected), "sim": a.sim, "detector": r.to_dict(),
                                    "caught": caught, "recording": bool(rec and rec.active),
                                    "aim": aim.last if state == "SNIPER" else None,
+                                   "dance": dance.last if state == "DANCE" else None,
                                    "last_clip": up.last, "clips_waiting": up.pending}
                     self.cond.notify_all()
         finally:
@@ -1242,7 +1407,10 @@ def main():
     ap.add_argument("--box-w", type=float, default=0.22, help="sniper: ความกว้าง hit box ของ --aim-mode box (สัดส่วนของภาพ ต้องตรงกับหน้าเว็บ)")
     ap.add_argument("--box-h", type=float, default=0.34, help="sniper: ความสูง hit box ของ --aim-mode box (สัดส่วนของภาพ)")
     ap.add_argument("--lock-limit", type=float, default=0.5, help="sniper: crosshair แตะตัว / อยู่ในกรอบกี่วินาที = lock (กดยิงตอนนี้ = โดน)")
-    ap.add_argument("--stream-box", action="store_true", help="sniper: วาดแถบสถานะ + hit box ลงภาพสดด้วย (ปกติหน้าเว็บวาดเอง)")
+    ap.add_argument("--stream-box", action="store_true",
+                    help="sniper / dance: วาดแถบสถานะ + hit box / เป้าลงภาพสดด้วย (ปกติหน้าเว็บวาดเอง)")
+    ap.add_argument("--dance-radius", type=float, default=0.35,
+                    help="JUST DANCE: รัศมีเป้าเทียบความยาวลำตัว (ใหญ่ขึ้น = แตะง่ายขึ้น)")
     ap.add_argument("--calib", type=float, default=5.0, help="(--sim) วินาทีที่ให้ยืนนิ่งตอนเริ่ม")
     ap.add_argument("--backend", default=os.environ.get("RLGL_BACKEND"),
                     help="backend ของเว็บ เช่น http://172.20.10.3:8000 (ส่งคลิปไปที่ /clips)")

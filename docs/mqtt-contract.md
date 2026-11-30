@@ -7,7 +7,7 @@
 - ข้อความจาก `game`, `uploader`, `backend` มี `round_id` (ใช้ได้เฉพาะ `A-Z a-z 0-9 _ -` และต้องไม่ซ้ำกันในแต่ละรอบ)
   game engine (`laptop/engine`) ส่ง `round_id` เป็น**ตัวเลข** (epoch วินาที) เพราะ `pi_client.py` จัดรูปแบบด้วย `:03d` backend แปลงเป็นข้อความเอง
 - ค่าที่เป็นจริง/เท็จ ให้ส่งเป็น `1` / `0`
-- ชื่อ state: `IDLE`, `CALIBRATE`, `CALIBRATE_FAILED`, `READY`, `COUNTDOWN`, `GREEN_LIGHT`, `TRANSITION`, `RED_LIGHT`, `SNIPER`, `GAME_OVER`, `WIN`
+- ชื่อ state: `IDLE`, `CALIBRATE`, `CALIBRATE_FAILED`, `READY`, `COUNTDOWN`, `GREEN_LIGHT`, `TRANSITION`, `RED_LIGHT`, `SNIPER`, `DANCE`, `GAME_OVER`, `WIN`
   ลำดับ: `IDLE` → `CALIBRATE` → `READY` (หรือ `CALIBRATE_FAILED` ถ้า sensor ไม่ส่งข้อมูล) → `COUNTDOWN` → `GREEN_LIGHT` … ดูรายละเอียดใน `laptop/engine/README.md`
 
 ## Topic และ field
@@ -76,6 +76,22 @@ backend ตั้ง LWT ให้ `backend-01` เท่านั้น game en
 - ถ้า game engine ยังไม่ส่ง `mode` backend จะบันทึกรอบตามโหมดที่เลือกบนหน้าเว็บ
 
 `round_id` ต้องไม่ซ้ำแม้ game engine ปิดเปิดใหม่ เพราะ backend เก็บผลของแต่ละ `round_id` ถาวรและรับเฉพาะผลแรก (เช่น ใส่วันเวลาใน `round_id`)
+
+## โหมด JUST DANCE (`mode` = `dance`, ผู้เล่นคนเดียว)
+
+แต่ละรอบมี 16 ท่า (engine `--dance-poses`) แต่ละท่ามีเป้า 2-4 จุดให้แตะด้วยมือหรือเท้าที่กำหนด: `lh` / `rh` = มือซ้าย / ขวา (ข้อมือ), `lf` / `rf` = เท้าซ้าย / ขวา (ข้อเท้า) มีเวลา **3 วินาที** ต่อท่า (`--dance-pose`) แตะครบภายในครึ่งแรก = **PERFECT** (300), ครบก่อนหมดเวลา = **GOOD** (100), ไม่ครบ = **MISS** (25 ต่อเป้าที่แตะได้, combo หาย) แต่ละท่าที่ผ่านติดกันได้โบนัส +10% ต่อ combo (สูงสุด 2 เท่า) แล้วพัก 0.8 วินาทีโชว์ผลก่อนท่าถัดไป ครบทุกท่า = `WIN` (`reason` = `complete`) ไม่มีการแพ้ ปุ่ม joystick ระหว่าง `DANCE` ไม่มีผล
+
+| Topic | ผู้ส่ง | QoS | Field |
+|---|---|---|---|
+| `rlgl/game/state` | game | 1 / retain | ระหว่าง `DANCE` เพิ่ม `pose_n`, `poses_total`, `pose_name`, `pose` (เป้าของท่า `"lh:-0.75:-1.00,rh:0.75:-1.00"` = ส่วน:dx:dy วัดจากกึ่งกลางไหล่ หน่วย = ความยาวลำตัว dx บวก = ขวาของผู้เล่น dy บวก = ลงล่าง), `phase` (`pose` = กำลังแตะ / `gap` = โชว์ผล), `pose_left_s`, `pose_s`, `perfect_s`, `touched` (`"lh"` = เป้าที่ engine นับแล้ว), `next1`, `next2` (ท่าถัดไป รูปแบบเดียวกับ `pose`), `score`, `combo`, `max_combo`, `perfect`, `good`, `miss`, `last_judgement` (`perfect` / `good` / `miss`), `last_points`, `last_pose_n` ส่งทันทีเมื่อเริ่มท่า แตะเป้า และตัดสินท่า |
+| `rlgl/dance/touch` | vision (`pi/pi_client.py`) | 0 | `round_id`, `pose_n`, `touched` (`"lh,rf"` = เป้าที่แตะแล้วในท่านี้ นับค้าง), `targets` (`"lh:x:y:r,..."` ตำแหน่งเป้าบนภาพที่กลับซ้าย-ขวาแล้ว 0-1 และรัศมีเทียบความกว้างภาพ หน้าเว็บวาดเป้าตามนี้), `player_seen` ส่ง 10 ครั้ง/วินาทีระหว่าง `DANCE` และทันทีที่แตะเป้าใหม่ engine นับเฉพาะ `pose_n` ของท่าปัจจุบัน |
+| `rlgl/game/result` | game | 1 | เพิ่ม `score`, `perfect`, `good`, `misses` (ท่าที่พลาด), `max_combo`, `poses`, `poses_total`, `grade` (`S` / `A` / `B` / `C` / `D` เทียบคะแนนเต็ม PERFECT ทุกท่า), `limit_s`, `pose_log` |
+
+- `pose_log` = ผลทุกท่า เช่น `[{"n": 1, "t": 1.2, "pose": "HANDS UP", "result": "perfect", "touched": 2, "targets": 2, "time_s": 1.2, "points": 300}]` (`t` = วินาทีจากเริ่ม `DANCE` ตอนตัดสิน, `time_s` = ใช้เวลาแตะครบ, miss = `null`) backend รับไม่เกิน 100 ท่า
+- **Pi:** วางเป้าตามกึ่งกลางไหล่และความยาวลำตัวตอนเริ่มท่า (เป้าไม่เลื่อนตามระหว่างท่า) แตะ = ข้อมือ / ข้อเท้าที่โมเดลมั่นใจ ≥ 0.4 อยู่ในวงเป้า (รัศมี 0.35 × ความยาวลำตัว, Pi `--dance-radius`)
+- **ภาพ:** ทั้งรอบ dance Pi กลับภาพซ้าย-ขวาให้เหมือนกระจกแล้ว (ภาพสดและคลิป) หน้าเว็บจึงไม่ต้องกลับอีก ภาพสดมีแค่โครงร่าง หน้าเว็บวาดเป้า ป้าย และ HUD เอง คลิปมีเป้า ท่าที่เท่าไหร่ คะแนน และผลของแต่ละท่าวาดลงภาพ
+- แคลอรีของรอบ = `calories_kcal` ใน `rlgl/game/summary` เหมือนโหมดอื่น (นับจาก IMU ข้อมือระหว่าง `DANCE`)
+- ทดสอบโดยไม่มีอุปกรณ์: `python laptop/sim/simulate.py --via-backend http://127.0.0.1:8000 --mode dance --scenario mixed`
 
 ## `result` และ `reason`
 

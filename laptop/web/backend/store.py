@@ -2,6 +2,7 @@
 
 โหมด sniper เล่นสองคน: player_id = runner (คนวิ่ง), sniper_id = sniper (คนเล็งและยิง)
 ทุกนัดที่ยิงเก็บใน shot_log (JSON) ใช้วาด replay ว่าโดนยิงตอนไหน
+โหมด JUST DANCE เล่นคนเดียว: score, perfect, good, misses (ท่าที่พลาด), max_combo, grade และผลทุกท่าใน pose_log (JSON)
 
 อันดับ เวลาดีที่สุด และ new record ไม่เก็บแยก คำนวณตอนเรียกดู
 ใช้จาก thread เดียว (event loop ของ backend)
@@ -16,7 +17,7 @@ import time
 NAME = re.compile(r"[A-Z0-9_-]{1,10}")
 ROUND_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 RESULTS = {"WIN", "GAME_OVER", "ABORTED"}
-MODES = ("rlgl", "sniper")
+MODES = ("rlgl", "sniper", "dance")
 DEFAULT_MODE = "rlgl"
 FINISHED = "result IN ('WIN', 'GAME_OVER')"
 TEXT_MAX = 32
@@ -24,12 +25,17 @@ TEXT_MAX = 32
 # field ที่รับจากข้อความ MQTT และชนิดที่ยอมรับ ค่าที่ผิดชนิดถูกเก็บเป็นว่าง
 RESULT_FIELDS = {"reason": str, "duration_s": float, "caught_part": str, "caught_red_s": float,
                  "caught_score_ratio": float, "bpm_rest": float, "hits": float, "dodges": float,
-                 "shots": float, "misses": float, "lives_left": float, "limit_s": float}
+                 "shots": float, "misses": float, "lives_left": float, "limit_s": float,
+                 "score": float, "perfect": float, "good": float, "max_combo": float, "poses": float, "grade": str}
 # คอลัมน์ที่เพิ่มทีหลัง: ฐานข้อมูลเก่าจะถูกเพิ่มให้ตอนเปิด
 ADDED_COLUMNS = {"mode": f"TEXT NOT NULL DEFAULT '{DEFAULT_MODE}'", "hits": "INTEGER", "dodges": "INTEGER",
                  "sniper_id": "INTEGER REFERENCES players(id)", "shots": "INTEGER", "misses": "INTEGER",
-                 "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT", "calories_kcal": "REAL"}
+                 "lives_left": "INTEGER", "limit_s": "REAL", "shot_log": "TEXT", "calories_kcal": "REAL",
+                 "score": "INTEGER", "perfect": "INTEGER", "good": "INTEGER", "max_combo": "INTEGER",
+                 "poses": "INTEGER", "grade": "TEXT", "pose_log": "TEXT"}
 SHOT_LOG_MAX = 200  # นัดต่อรอบที่เก็บได้ (60 วิ ยิงได้ไม่เกิน 120 นัดเพราะ reload 0.5 วิ)
+POSE_LOG_MAX = 100  # ท่าต่อรอบที่เก็บได้ (ค่าเริ่มต้น 16 ท่า)
+JUDGEMENTS = ("perfect", "good", "miss")
 SUMMARY_FIELDS = {"bpm_avg": float, "bpm_max": float, "red_light_count": float, "red_motion_max": float,
                   "red_acc_peak_max": float, "closest_call": float, "distance_cm": float,
                   "finish_state": str, "calories_kcal": float}
@@ -71,10 +77,12 @@ SELECT r.id AS number, r.round_id, r.mode, p.name AS player, s.name AS sniper, r
        r.duration_s, r.result, r.reason, r.finish_state, r.caught_part, r.caught_red_s, r.caught_score_ratio,
        r.distance_cm, r.bpm_rest, r.bpm_avg, r.bpm_max, r.red_light_count, r.red_motion_max,
        r.red_acc_peak_max, r.closest_call, r.hits, r.dodges, r.shots, r.misses, r.lives_left, r.limit_s,
-       r.shot_log, r.calories_kcal, r.clip_file
+       r.shot_log, r.calories_kcal, r.score, r.perfect, r.good, r.max_combo, r.poses, r.grade, r.pose_log,
+       r.clip_file
 FROM rounds r LEFT JOIN players p ON p.id = r.player_id LEFT JOIN players s ON s.id = r.sniper_id
 """
 SNIPER_DONE = f"r.mode = 'sniper' AND r.{FINISHED}"
+DANCE_DONE = f"r.mode = 'dance' AND r.{FINISHED} AND r.score IS NOT NULL"
 
 
 def clean_mode(raw):
@@ -116,13 +124,39 @@ def clean_shot_log(value):
     return json.dumps(sorted(shots, key=lambda s: s["t"]), separators=(",", ":"))
 
 
+def clean_pose_log(value):
+    """ผลแต่ละท่าจาก game engine → ข้อความ JSON ที่เก็บได้ หรือ None ถ้ารูปแบบผิด
+    แต่ละท่า: t = วินาทีจากเริ่มเล่นตอนตัดสิน, result = perfect / good / miss, touched / targets = เป้าที่แตะได้ / ทั้งหมด,
+    time_s = ใช้เวลาแตะครบ (miss = ไม่มี), points = คะแนนที่ได้"""
+    if not isinstance(value, list) or len(value) > POSE_LOG_MAX:
+        return None
+    poses = []
+    for i, pose in enumerate(value, start=1):
+        if not isinstance(pose, dict):
+            return None
+        t, result = _typed(pose.get("t"), float), pose.get("result")
+        if t is None or t < 0 or result not in JUDGEMENTS:
+            return None
+        touched, targets = _typed(pose.get("touched"), float), _typed(pose.get("targets"), float)
+        took, points = _typed(pose.get("time_s"), float), _typed(pose.get("points"), float)
+        poses.append({"n": i, "t": round(float(t), 2), "pose": _typed(pose.get("pose"), str), "result": result,
+                      "touched": int(touched) if touched is not None and touched >= 0 else None,
+                      "targets": int(targets) if targets is not None and targets > 0 else None,
+                      "time_s": round(float(took), 2) if took is not None and took >= 0 else None,
+                      "points": int(points) if points is not None and points >= 0 else 0})
+    return json.dumps(sorted(poses, key=lambda p: p["t"]), separators=(",", ":"))
+
+
 def _with_shots(row):
-    """แปลง shot_log จากข้อความ JSON เป็น list"""
-    if row is not None and "shot_log" in row:
-        try:
-            row["shot_log"] = json.loads(row["shot_log"]) if row["shot_log"] else []
-        except ValueError:
-            row["shot_log"] = []
+    """แปลง shot_log / pose_log จากข้อความ JSON เป็น list"""
+    if row is not None:
+        for key in ("shot_log", "pose_log"):
+            if key not in row:
+                continue
+            try:
+                row[key] = json.loads(row[key]) if row[key] else []
+            except ValueError:
+                row[key] = []
     return row
 
 
@@ -193,6 +227,8 @@ class Store:
         player = self._one("SELECT id, name FROM players WHERE name = ?", clean_name(name))
         if player is None:
             return None
+        if mode == "dance":
+            return self.dance_stats(player)
         counts = self._one(
             f"SELECT COUNT(*) AS rounds_played, COALESCE(SUM(result = 'WIN'), 0) AS wins "
             f"FROM rounds WHERE player_id = ? AND mode = ? AND {FINISHED}", player["id"], mode)
@@ -236,7 +272,8 @@ class Store:
         # เผื่อ backend ไม่ได้เห็นตอนเริ่มรอบ
         self.start_round(round_id, None, clean_mode(payload.get("mode")) or DEFAULT_MODE)
         values = {field: _typed(payload.get(field), kind) for field, kind in RESULT_FIELDS.items()}
-        values.update(result=result, ended_at=self._now_ms(), shot_log=clean_shot_log(payload.get("shot_log")))
+        values.update(result=result, ended_at=self._now_ms(), shot_log=clean_shot_log(payload.get("shot_log")),
+                      pose_log=clean_pose_log(payload.get("pose_log")))
         self._update(round_id, values, only_if="result IS NULL")
 
     def save_summary(self, payload):
@@ -311,6 +348,8 @@ class Store:
                 for rank, (_, win) in enumerate(ordered, start=1)]
 
     def leaderboard(self, limit=7, mode=DEFAULT_MODE):
+        if mode == "dance":
+            return self.dance_ranking()[:limit]
         return self._ranking(mode=mode)[:limit]
 
     def standing(self, round_id):
@@ -318,6 +357,8 @@ class Store:
         row = self._one("SELECT mode FROM rounds WHERE round_id = ?", round_id)
         if row is None:
             return None
+        if row["mode"] == "dance":
+            return self.dance_standing(round_id)
         wins = self._wins(row["mode"])
         position = next((i for i, w in enumerate(wins) if w["round_id"] == round_id), None)
         if position is None:
@@ -420,3 +461,57 @@ class Store:
         return {"name": player["name"], "rounds_played": row["rounds"] if row else 0,
                 "wins": row["wins"] if row else 0, "accuracy": row["accuracy"] if row else None,
                 "best_ko_s": row["best_ko_s"] if row else None, "rank": row["rank"] if row else None}
+
+    # ---------- โหมด JUST DANCE (คนเดียว) ----------
+    # อันดับ = คะแนนสูงสุดของแต่ละคน (คะแนนเท่ากัน คนที่ทำได้ก่อนอยู่บน)
+
+    def _dance_rounds(self):
+        return self._all(
+            "SELECT r.id, r.round_id, p.name AS player, r.score, r.grade, r.perfect, r.good, r.misses, r.max_combo, "
+            "r.poses, r.calories_kcal, r.ended_at FROM rounds r JOIN players p ON p.id = r.player_id "
+            f"WHERE {DANCE_DONE} ORDER BY r.ended_at, r.id")
+
+    @staticmethod
+    def _dance_best(rows):
+        best = {}
+        for order, row in enumerate(rows):
+            current = best.get(row["player"])
+            if current is None or row["score"] > current[1]["score"]:
+                best[row["player"]] = (order, row)
+        ordered = sorted(best.values(), key=lambda item: (-item[1]["score"], item[0]))
+        out = []
+        for rank, (_, r) in enumerate(ordered, start=1):
+            hit = (r["perfect"] or 0) + (r["good"] or 0)
+            out.append({"rank": rank, "player": r["player"], "score": r["score"], "grade": r["grade"],
+                        "accuracy": round(hit / r["poses"], 3) if r["poses"] else None, "max_combo": r["max_combo"],
+                        "calories_kcal": r["calories_kcal"], "round_id": r["round_id"]})
+        return out
+
+    def dance_ranking(self):
+        """TOP DANCERS: คะแนนดีที่สุดคนละหนึ่งแถว"""
+        return self._dance_best(self._dance_rounds())
+
+    def dance_standing(self, round_id):
+        """รอบนี้เทียบกับรอบ dance ที่จบก่อนหน้า: อันดับ, สถิติส่วนตัว, สถิติใหม่ (คะแนน)"""
+        rows = self._dance_rounds()
+        position = next((i for i, r in enumerate(rows) if r["round_id"] == round_id), None)
+        if position is None:
+            return None
+        this, earlier = rows[position], rows[:position]
+        own = [r["score"] for r in earlier if r["player"] == this["player"]]
+        record = max(earlier, key=lambda r: r["score"], default=None)
+        new_record = record is None or this["score"] > record["score"]
+        beaten = None
+        if new_record and record is not None and record["player"] != this["player"]:
+            beaten = {"player": record["player"], "by_points": this["score"] - record["score"]}
+        rank = next(e["rank"] for e in self._dance_best(rows[:position + 1]) if e["player"] == this["player"])
+        return {"rank": rank, "personal_best": not own or this["score"] > max(own), "new_record": new_record,
+                "beaten": beaten}
+
+    def dance_stats(self, player):
+        counts = self._one(f"SELECT COUNT(*) AS rounds_played FROM rounds r WHERE r.player_id = ? AND {DANCE_DONE}",
+                           player["id"])
+        entry = next((e for e in self.dance_ranking() if e["player"] == player["name"]), None)
+        return {"name": player["name"], "rounds_played": counts["rounds_played"], "wins": counts["rounds_played"],
+                "best_score": entry["score"] if entry else None, "best_s": None,
+                "rank": entry["rank"] if entry else None}
