@@ -156,9 +156,54 @@ def test_the_clip_link_redirects_to_a_fresh_cloud_link(tmp_path):
         send(client, MP4, name="clip.mp4")
         response = client.get("/clips/r1.mp4", follow_redirects=False)
         assert response.status_code == 307
-        assert response.headers["location"] == "https://cloud.example/sign/r1.mp4?token=abc"
+        assert response.headers["location"] == "https://cloud.example/sign/0001_r1.mp4?token=abc"
         assert client.get("/clips/r9.mp4", follow_redirects=False).status_code == 404
         assert client.get("/clips/..%2Fsecret.mp4", follow_redirects=False).status_code in (404, 422)
+
+
+def test_cloud_clips_are_named_by_round_number_so_they_sort_in_order(tmp_path):
+    # ใน Supabase ชื่อไฟล์ขึ้นต้นด้วยเลขรอบ (#07 = 0007) แล้วตามด้วย round_id กันชื่อชนเมื่อเลขรอบเริ่มนับใหม่
+    cloud = FakeCloud()
+    client, recorder = make(tmp_path, clips=cloud)
+    with client:
+        for rid in ("1795962741", "1795962999"):
+            inject(client, "rlgl/game/state", {"round_id": rid, "state": "GREEN_LIGHT"})
+            assert send(client, MP4, round_id=rid, name="clip.mp4").status_code == 200
+        assert sorted(cloud.saved) == ["0001_1795962741", "0002_1795962999"]
+        # ลิงก์ที่ส่งทาง MQTT และหน้าเว็บใช้ยังเป็น round_id เหมือนเดิม
+        assert [p["video_url"] for _, p, _, _ in recorder.of("rlgl/game/media")] == [
+            "http://testserver/clips/1795962741.mp4", "http://testserver/clips/1795962999.mp4"]
+        client.get("/clips/1795962999.mp4", follow_redirects=False)
+        assert cloud.signed == ["0002_1795962999"]
+
+
+def test_resending_a_clip_replaces_the_same_cloud_file(tmp_path):
+    cloud = FakeCloud()
+    client, _ = make(tmp_path, clips=cloud)
+    with client:
+        inject(client, "rlgl/game/state", {"round_id": "r1", "state": "GREEN_LIGHT"})
+        send(client, MP4, name="clip.mp4")
+        send(client, MP4, name="clip.mp4")
+        assert list(cloud.saved) == ["0001_r1"]
+
+
+def test_a_clip_for_a_round_the_backend_never_saw_keeps_the_plain_name(tmp_path):
+    cloud = FakeCloud()
+    client, _ = make(tmp_path, clips=cloud)
+    with client:
+        assert send(client, MP4, round_id="r7", name="clip.mp4").status_code == 200
+        assert list(cloud.saved) == ["r7"]
+
+
+def test_clips_uploaded_before_the_numbering_still_play(tmp_path):
+    # คลิปเก่าใน Supabase ชื่อ <round_id>.mp4 ไม่ได้เปลี่ยนชื่อ
+    cloud = FakeCloud()
+    client, _ = make(tmp_path, clips=cloud)
+    with client:
+        inject(client, "rlgl/game/state", {"round_id": "r1", "state": "GREEN_LIGHT"})
+        client.app.state.store.set_clip("r1", "r1.mp4")
+        assert client.get("/clips/r1.mp4", follow_redirects=False).status_code == 307
+        assert cloud.signed == ["r1"]
 
 
 def test_round_history_links_to_cloud_clips(tmp_path):

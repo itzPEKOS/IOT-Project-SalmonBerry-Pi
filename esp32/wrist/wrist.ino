@@ -5,7 +5,8 @@
  * Sensors : MPU-6050 (I2C: SDA GPIO8, SCL GPIO9)
  *           Heart rate optical (KY-039 / HW-502, analog S -> GPIO4)
  * Publish : rlgl/wrist/imu        20 Hz  {acc_rms, acc_peak, gyro_rms}
- *           rlgl/wrist/heartrate   1 Hz  {raw, signal, amp, bpm, valid, motion}
+ *           rlgl/wrist/heartrate   1 Hz  {raw, signal, amp, bpm, valid,
+ *                                         motion, q, bpm_est}
  *           rlgl/status/wrist-01   online/offline (retain + LWT)
  *
  * Library : PubSubClient (by Nick O'Leary) — ติดตั้งจาก Library Manager
@@ -13,9 +14,9 @@
  *           USB CDC On Boot "Enabled" (ถ้าเสียบพอร์ต USB ไม่ใช่ COM)
  */
 
+#include <ESPmDNS.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
-#include <ESPmDNS.h>
 #include <Wire.h>
 #include <math.h>
 #include <sys/time.h>
@@ -24,13 +25,14 @@
 // ===================== CONFIG (แก้ตรงนี้) =====================
 const char *WIFI_SSID = "PAI";
 const char *WIFI_PASS = "YOUR_PASSWORD";
-// broker ใส่ได้หลายตัว (OR): ESP เลือกตัวที่อยู่วงเดียวกับ IP ของตัวเองก่อน ถ้าต่อไม่ได้ก็ลองตัวถัดไปวนไปเรื่อย ๆ
-// ย้ายไปใช้ hotspot อื่นได้โดยไม่ต้องแก้โค้ด (ดู IP ของ Pi ด้วย: hostname -I)
-// ชื่อที่ลงท้าย .local = ให้ ESP หา IP ของ Pi เองจากชื่อเครื่อง (mDNS) ใช้ตอน IP ของ Pi เปลี่ยน
-const char* MQTT_HOSTS[] = {
-  "192.168.137.212",        // hotspot ของ laptop (Windows)
-  "172.20.10.2",            // hotspot iPhone
-  "pi-6733162321.local",    // สำรอง: หาจากชื่อเครื่อง Pi
+// broker ใส่ได้หลายตัว (OR): ESP เลือกตัวที่อยู่วงเดียวกับ IP ของตัวเองก่อน
+// ถ้าต่อไม่ได้ก็ลองตัวถัดไปวนไปเรื่อย ๆ ย้ายไปใช้ hotspot อื่นได้โดยไม่ต้องแก้โค้ด (ดู IP ของ Pi
+// ด้วย: hostname -I) ชื่อที่ลงท้าย .local = ให้ ESP หา IP ของ Pi เองจากชื่อเครื่อง (mDNS)
+// ใช้ตอน IP ของ Pi เปลี่ยน
+const char *MQTT_HOSTS[] = {
+    "192.168.137.212",     // hotspot ของ laptop (Windows)
+    "172.20.10.2",         // hotspot iPhone
+    "pi-6733162321.local", // สำรอง: หาจากชื่อเครื่อง Pi
 };
 const int MQTT_HOST_COUNT = sizeof(MQTT_HOSTS) / sizeof(MQTT_HOSTS[0]);
 const uint16_t MQTT_PORT = 1883;
@@ -51,7 +53,21 @@ const int PIN_LED = 2;
 #endif
 
 const bool HR_INVERT = false; // ถ้า BPM เพี้ยน/จับจังหวะผิด ลองสลับเป็น true
-const float HR_MIN_AMP = 4.0; // (ADC counts) สัญญาณเล็กกว่านี้ = ไม่มีนิ้ว/สัญญาณรบกวน
+const float HR_MIN_AMP = 2.0; // (ADC counts, RMS) สัญญาณนิ่งกว่านี้ = ไม่มีนิ้ว/สายหลุด
+const float HR_MIN_QUALITY =
+    0.55; // 0-1 ความเป็นจังหวะซ้ำ ต่ำกว่านี้ไม่บอก BPM (สูง = เข้มงวดขึ้น)
+const float HR_PEAK_RATIO = 0.85; // เลือกคาบสั้นสุดที่คะแนนถึงสัดส่วนนี้ของคะแนนสูงสุด
+const int HR_OVERSAMPLE = 16;     // อ่าน ADC กี่ครั้งแล้วเฉลี่ยเป็น 1 sample (ลด noise)
+const int HR_FINGER_RAW = 1000;  // raw ต่ำกว่านี้ = ไม่มีนิ้ว (บอร์ดนี้: ไม่มีนิ้ว ~300, วางนิ้ว 2600-4095)
+const int HR_OFF_SAMPLES = 50;   // ต่ำกว่าเกณฑ์ติดกัน 0.5 วิ ถึงถือว่ายกนิ้วออก
+const int HR_WINDOW = 800; // หาจังหวะจาก 8 วินาทีล่าสุด (100 Hz)
+const int HR_MIN_SAMPLES = 600; // ต้องมีอย่างน้อย 6 วินาทีก่อนเริ่มคิด
+const int HR_LAG_MIN = 33;      // คาบสั้นสุด 0.33 วิ (~180 BPM)
+const float HR_CLIP =
+    1.6; // สูงเกินกี่เท่าของยอดปกติ = สัญญาณกระโดด (นิ้วขยับ / แรงกดเปลี่ยน) ไม่ใช้ช่วงนั้น
+const uint32_t HR_HOLD_MS =
+    5000;                   // สัญญาณสะดุดชั่วครู่: ส่ง BPM ที่ยืนยันแล้วค่าล่าสุดต่อได้นานเท่านี้
+const int HR_LAG_MAX = 150; // คาบยาวสุด 1.5 วิ (40 BPM)
 const float MOTION_ACC_RMS =
     0.05; // (g) ข้อมือขยับเกินนี้ -> ติดธง motion (BPM ไม่น่าเชื่อ)
 
@@ -60,6 +76,9 @@ const float MOTION_ACC_RMS =
     1 // 1 = พิมพ์ค่า sensor ลง Serial Monitor (IMU 2 ครั้ง/วิ, HR 1 ครั้ง/วิ) แม้ยังไม่ต่อ
       // MQTT
 // ==============================================================
+
+// 1 = ตอนวางนิ้ว ส่งค่า raw ทุก sample (100 Hz) ไปที่ rlgl/wrist/ppg ใช้บันทึกคลื่นจริงมาจูน จูนเสร็จตั้งเป็น 0
+#define HR_SEND_WAVE 1
 
 // ---- timing ----
 const uint32_t SAMPLE_US = 10000;    // 100 Hz sampling (ทั้ง IMU และ HR)
@@ -89,20 +108,25 @@ int imuFailCount = 0;
 uint32_t lastMotionMs = 0;
 
 // heart rate
-float hrBaseline = 0, hrSignal = 0, hrEnv = 0;
+float hrBaseline = 0, hrSignal = 0;
+float hrAmp = 0, hrQuality = 0; // RMS ของคลื่น และคะแนนความเป็นจังหวะซ้ำ 0-1
 int hrRaw = 0;
-bool hrAbove = false;
-uint32_t lastBeatMs = 0;
-uint32_t ibi[5] = {0};
-int ibiCount = 0, ibiIdx = 0;
+int hrOff = 0; // จำนวน sample ติดกันที่ต่ำกว่า HR_FINGER_RAW
+float hrBuf[HR_WINDOW]; // คลื่นที่กรองแล้ว (วนเขียนทับ)
+int hrHead = 0, hrCount = 0, hrSinceCalc = 0;
+int hrStable = 0; // ได้ค่าใกล้เคียงกันติดกันกี่รอบ
+float hrLast = 0;
+float hrEst = 0;     // ค่าประมาณล่าสุด (ยังไม่ยืนยัน) 0 = ไม่มี
+float hrHeldBpm = 0; // BPM ที่ยืนยันแล้วค่าล่าสุด และเวลาที่ได้มา
+uint32_t hrHeldAt = 0;
 float bpm = 0;
 uint32_t hrSeq = 0;
 
 uint32_t nextSampleUs = 0;
 uint32_t lastHrPubMs = 0;
 uint32_t lastMqttTry = 0;
-int mqttHostIdx = -1;      // broker ที่กำลังลอง (index ใน MQTT_HOSTS)
-IPAddress mqttNetIp;       // IP ของ ESP ตอนเลือก broker ล่าสุด (เปลี่ยน = เพิ่งต่อ Wi-Fi ใหม่)
+int mqttHostIdx = -1; // broker ที่กำลังลอง (index ใน MQTT_HOSTS)
+IPAddress mqttNetIp; // IP ของ ESP ตอนเลือก broker ล่าสุด (เปลี่ยน = เพิ่งต่อ Wi-Fi ใหม่)
 
 // =============================================================
 //  Utilities
@@ -262,10 +286,192 @@ void sampleImu(uint32_t nowMs) {
 
 // =============================================================
 //  Heart rate (KY-039 / HW-502): กรองสัญญาณ + หาจังหวะ
+//  ไม่นับยอดคลื่นทีละลูก (noise และลูกคลื่นที่สองจะถูกนับเป็นจังหวะ) แต่ใช้ autocorrelation:
+//  เลื่อนคลื่น 8 วินาทีไปทีละคาบ แล้วดูว่าคาบไหนคลื่นซ้อนทับตัวเองได้ดีที่สุด
+//  noise ไม่ซ้ำตัวเอง คะแนนจึงต่ำและไม่บอก BPM
 // =============================================================
+void hrReset() {
+    hrHead = hrCount = hrSinceCalc = hrStable = 0;
+    hrAmp = hrQuality = hrLast = bpm = 0;
+    hrEst = hrHeldBpm = 0;
+}
+
+void hrNoBeat() {
+    hrStable = 0;
+    hrLast = bpm = 0;
+}
+
+void hrEstimate() {
+    static float y[HR_WINDOW];
+    static float sum[HR_WINDOW + 1];
+    static float score[HR_LAG_MAX + 2];
+    const int n = hrCount;
+
+    // เรียงจากเก่าไปใหม่ แล้วลบค่าเฉลี่ยรอบข้าง (~1.2 วิ) กำจัด baseline ที่ไหลช้า ๆ
+    int start = (hrHead - n + HR_WINDOW) % HR_WINDOW;
+    static float x[HR_WINDOW];
+    for (int i = 0; i < n; i++)
+        x[i] = hrBuf[(start + i) % HR_WINDOW];
+
+    // ตัดยอดผิดปกติ: แบ่งเป็นช่วงละ 1 วินาที (มีชีพจรอย่างน้อย 1 ครั้ง)
+    // ใช้ค่ากลางของยอดแต่ละช่วงเป็นยอดปกติ ช่วงที่นิ้วขยับมีเป็นส่วนน้อย จึงไม่ดึงค่ากลาง
+    // และจะไม่กลบจังหวะของช่วงอื่น
+    float peaks[HR_WINDOW / 100];
+    const int blocks = n / 100;
+    for (int k = 0; k < blocks; k++) {
+        float top = 0;
+        for (int i = n - (k + 1) * 100; i < n - k * 100; i++)
+            if (fabsf(x[i]) > top)
+                top = fabsf(x[i]);
+        int j = k; // เรียงจากน้อยไปมาก
+        while (j > 0 && peaks[j - 1] > top) {
+            peaks[j] = peaks[j - 1];
+            j--;
+        }
+        peaks[j] = top;
+    }
+    const float limit = HR_CLIP * peaks[(blocks - 1) / 2];
+    // ไม่ใช้ช่วงที่กระโดด รวม 0.1 วิ ก่อนหน้า และ 1 วิ หลังจากนั้น (ตัวกรองยังไม่กลับเข้าที่)
+    static bool good[HR_WINDOW];
+    for (int i = 0; i < n; i++)
+        good[i] = true;
+    int badUntil = -1;
+    for (int i = 0; i < n; i++) {
+        if (fabsf(x[i]) > limit) {
+            for (int j = i - 10 < 0 ? 0 : i - 10; j < i; j++)
+                good[j] = false;
+            badUntil = i + 100;
+        }
+        if (i <= badUntil)
+            good[i] = false;
+    }
+
+    static int count[HR_WINDOW + 1];
+    sum[0] = 0;
+    count[0] = 0;
+    for (int i = 0; i < n; i++) {
+        sum[i + 1] = sum[i] + (good[i] ? x[i] : 0);
+        count[i + 1] = count[i] + (good[i] ? 1 : 0);
+    }
+    const int HALF = 60;
+    float energy = 0, recent = 0;
+    int recentCount = 0;
+    for (int i = 0; i < n; i++) {
+        y[i] = 0; // ช่วงที่ไม่ใช้เป็น 0
+        if (!good[i])
+            continue;
+        int a = i - HALF < 0 ? 0 : i - HALF;
+        int b = i + HALF + 1 > n ? n : i + HALF + 1;
+        y[i] = x[i] - (sum[b] - sum[a]) / (count[b] - count[a]);
+        energy += y[i] * y[i];
+        if (i >= n - 200) {
+            recent += y[i] * y[i];
+            recentCount++;
+        }
+    }
+    if (count[n] < n / 2) { // กระโดดเกินครึ่งของข้อมูล เชื่อไม่ได้
+        hrQuality = hrEst = 0;
+        hrNoBeat();
+        return;
+    }
+    hrAmp = sqrtf(energy / count[n]);
+    // ถ้า 2 วินาทีล่าสุดแทบไม่มีข้อมูลที่ใช้ได้ ยังตัดสินไม่ได้ว่านิ้วหลุด
+    float recentAmp = recentCount >= 50 ? sqrtf(recent / recentCount) : hrAmp;
+    // สัญญาณนิ่งเกินไป หรือ 2 วินาทีล่าสุดเบาลงมาก (เพิ่งเอานิ้วออก)
+    if (hrAmp < HR_MIN_AMP || recentAmp < 0.35f * hrAmp) {
+        hrQuality = hrEst = 0;
+        hrNoBeat();
+        return;
+    }
+
+    for (int lag = HR_LAG_MIN - 1; lag <= HR_LAG_MAX + 1; lag++) {
+        float ab = 0, aa = 0, bb = 0;
+        for (int i = lag; i < n; i++) {
+            if (!good[i] || !good[i - lag])
+                continue;
+            float p = y[i], q = y[i - lag];
+            ab += p * q;
+            aa += p * p;
+            bb += q * q;
+        }
+        score[lag] = (aa > 0 && bb > 0) ? ab / sqrtf(aa * bb) : 0;
+    }
+
+    float best = 0;
+    for (int lag = HR_LAG_MIN; lag <= HR_LAG_MAX; lag++)
+        if (score[lag] >= score[lag - 1] && score[lag] > score[lag + 1] &&
+            score[lag] > best)
+            best = score[lag];
+    hrQuality = best;
+    if (best <= 0) {
+        hrEst = 0;
+        hrNoBeat();
+        return;
+    }
+    // คาบสั้นสุดที่คะแนนใกล้ค่าสูงสุด (กันได้คาบ 2 เท่าของจริง)
+    int pick = 0;
+    for (int lag = HR_LAG_MIN; lag <= HR_LAG_MAX && pick == 0; lag++)
+        if (score[lag] >= score[lag - 1] && score[lag] > score[lag + 1] &&
+            score[lag] >= HR_PEAK_RATIO * best)
+            pick = lag;
+    // ประมาณยอดระหว่างจุดด้วยพาราโบลา
+    float l = score[pick - 1], m = score[pick], r = score[pick + 1];
+    float bend = l - 2 * m + r;
+    float period = pick + (bend < 0 ? 0.5f * (l - r) / bend : 0);
+    float estimate = 6000.0f / period; // 100 sample = 1 วินาที
+    hrEst = estimate;
+    if (best < HR_MIN_QUALITY) {
+        hrNoBeat();
+        return;
+    }
+
+    if (hrLast > 0 && fabsf(estimate - hrLast) <= 0.08f * hrLast) {
+        if (hrStable < 100)
+            hrStable++;
+        bpm += 0.5f * (estimate - bpm);
+    } else {
+        hrStable = 0;
+        bpm = estimate;
+    }
+    hrLast = estimate;
+}
+
+// บอก BPM เฉพาะเมื่อได้ค่าใกล้กัน 3 รอบติด (รอบละ 1 วินาที)
+bool hrValid() { return hrStable >= 2 && bpm >= 40 && bpm <= 180; }
+
+// ค่า bpm ที่ส่งเข้า broker: ค่าที่ยืนยันแล้ว หรือค่ายืนยันล่าสุดที่ยังไม่เก่าเกิน HR_HOLD_MS ไม่มี = 0
+// ค่าที่ยังไม่ยืนยันไม่ใส่ใน bpm (เว็บและ Grafana จะถือเป็นชีพจรจริง) ส่งแยกเป็น bpm_est
+float hrReportBpm(uint32_t nowMs) {
+    if (hrValid()) {
+        hrHeldBpm = bpm;
+        hrHeldAt = nowMs;
+        return bpm;
+    }
+    if (hrHeldBpm > 0 && nowMs - hrHeldAt <= HR_HOLD_MS)
+        return hrHeldBpm;
+    return 0;
+}
+
 void sampleHr(uint32_t nowMs) {
-    hrRaw = analogRead(PIN_HR);
-    float x = HR_INVERT ? -(float)hrRaw : (float)hrRaw;
+    (void)nowMs;
+    uint32_t total = 0;
+    for (int i = 0; i < HR_OVERSAMPLE; i++)
+        total += analogRead(PIN_HR);
+    hrRaw = (int)(total / HR_OVERSAMPLE);
+    if (hrRaw >= HR_FINGER_RAW) {
+        hrOff = 0;
+    } else {
+        if (hrOff < HR_OFF_SAMPLES)
+            hrOff++;
+        if (hrOff >= HR_OFF_SAMPLES) { // ไม่มีนิ้ว: ไม่คิดอะไร bpm และ bpm_est เป็น 0
+            hrReset();
+            hrBaseline = hrSignal = 0;
+            return;
+        }
+    }
+    float x = (float)total / HR_OVERSAMPLE;
+    if (HR_INVERT)
+        x = -x;
 
     if (hrBaseline == 0)
         hrBaseline = x;
@@ -273,44 +479,23 @@ void sampleHr(uint32_t nowMs) {
     float ac = x - hrBaseline;
     hrSignal += (ac - hrSignal) * 0.25f; // low-pass ~4-5 Hz ตัด noise
 
-    // envelope ของยอดคลื่น (ลดลงช้า ๆ) ใช้ทำ threshold แบบปรับตัวเอง
-    if (hrSignal > hrEnv)
-        hrEnv = hrSignal;
-    else
-        hrEnv *= 0.995f;
-    float threshold = hrEnv * 0.5f;
-
-    bool above = (hrEnv > HR_MIN_AMP) && (hrSignal > threshold);
-    if (above && !hrAbove) { // ขาขึ้นตัด threshold = 1 จังหวะ
-        uint32_t dt = nowMs - lastBeatMs;
-        if (dt > 300) {                         // refractory: ไม่เกิน 200 BPM
-            if (lastBeatMs != 0 && dt < 1500) { // ไม่ต่ำกว่า 40 BPM
-                ibi[ibiIdx] = dt;
-                ibiIdx = (ibiIdx + 1) % 5;
-                if (ibiCount < 5)
-                    ibiCount++;
-                uint32_t sum = 0;
-                for (int i = 0; i < ibiCount; i++)
-                    sum += ibi[i];
-                bpm = 60000.0f * ibiCount / sum;
-            }
-            lastBeatMs = nowMs;
-        }
-    }
-    hrAbove = above;
-
-    if (nowMs - lastBeatMs > 3000) { // ไม่เจอจังหวะ 3 วินาที -> reset
-        bpm = 0;
-        ibiCount = 0;
+    hrBuf[hrHead] = hrSignal;
+    hrHead = (hrHead + 1) % HR_WINDOW;
+    if (hrCount < HR_WINDOW)
+        hrCount++;
+    if (++hrSinceCalc >= 100 && hrCount >= HR_MIN_SAMPLES) { // คิดใหม่ทุก 1 วินาที
+        hrSinceCalc = 0;
+        hrEstimate();
     }
 
 #if PLOT_HR
-    Serial.printf("signal:%.1f threshold:%.1f\n", hrSignal, threshold);
+    Serial.printf("signal:%.1f\n", hrSignal);
 #endif
 }
 
 void publishHr(uint32_t nowMs) {
-    bool valid = (bpm >= 40 && bpm <= 200 && ibiCount >= 3);
+    bool valid = hrValid();
+    float report = hrReportBpm(nowMs);
     bool motion = (lastMotionMs != 0 && nowMs - lastMotionMs < 1000);
 #if DEBUG_SERIAL && !PLOT_HR
     char wifiStr[12];
@@ -324,61 +509,71 @@ void publishHr(uint32_t nowMs) {
     else
         snprintf(mqttStr, sizeof mqttStr, "--(%d)", mqtt.state());
     Serial.printf(
-        "[HR ] raw=%d amp=%.1f bpm=%.0f valid=%d motion=%d | WiFi=%s MQTT=%s\n",
-        hrRaw, hrEnv, bpm, valid, motion, wifiStr, mqttStr);
+        "[HR ] raw=%d amp=%.1f q=%.2f est=%.0f bpm=%.0f valid=%d motion=%d | "
+        "WiFi=%s MQTT=%s\n",
+        hrRaw, hrAmp, hrQuality, hrEst, report, valid, motion, wifiStr,
+        mqttStr);
 #endif
     if (!mqtt.connected())
         return;
-    char ts[24], msg[220];
+    char ts[24], msg[260];
     formatTs(ts, sizeof ts);
     snprintf(msg, sizeof msg,
              "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,"
              "\"raw\":%d,\"signal\":%.1f,\"amp\":%.1f,\"bpm\":%.1f,"
-             "\"valid\":%s,\"motion\":%s}",
-             DEVICE_ID, (unsigned long)++hrSeq, ts, hrRaw, hrSignal, hrEnv,
-             valid ? bpm : 0.0f, valid ? "true" : "false",
-             motion ? "true" : "false");
+             "\"valid\":%s,\"motion\":%s,\"q\":%.2f,\"bpm_est\":%.1f}",
+             DEVICE_ID, (unsigned long)++hrSeq, ts, hrRaw, hrSignal, hrAmp,
+             report, valid ? "true" : "false", motion ? "true" : "false",
+             hrQuality, hrEst);
     mqtt.publish(TOPIC_HR, msg); // QoS 0
 }
 
 // =============================================================
 //  Wi-Fi / MQTT
 // =============================================================
-// เลือก broker ที่จะลองรอบนี้: เพิ่งได้ IP ใหม่ → เริ่มที่ตัวที่อยู่วงเดียวกัน (3 ส่วนแรกของ IP ตรงกัน) ไม่งั้นเลื่อนไปตัวถัดไป
+// เลือก broker ที่จะลองรอบนี้: เพิ่งได้ IP ใหม่ → เริ่มที่ตัวที่อยู่วงเดียวกัน (3 ส่วนแรกของ IP
+// ตรงกัน) ไม่งั้นเลื่อนไปตัวถัดไป
 int nextMqttHost() {
     IPAddress me = WiFi.localIP();
     if ((uint32_t)me != (uint32_t)mqttNetIp) {
         mqttNetIp = me;
         for (int i = 0; i < MQTT_HOST_COUNT; i++) {
             IPAddress ip;
-            if (ip.fromString(MQTT_HOSTS[i]) && ip[0] == me[0] && ip[1] == me[1] && ip[2] == me[2]) return mqttHostIdx = i;
+            if (ip.fromString(MQTT_HOSTS[i]) && ip[0] == me[0] &&
+                ip[1] == me[1] && ip[2] == me[2])
+                return mqttHostIdx = i;
         }
     }
     mqttHostIdx = (mqttHostIdx + 1) % MQTT_HOST_COUNT;
     return mqttHostIdx;
 }
 
-// แปลง broker เป็น IP: ตัวเลข IP ใช้ได้เลย, ชื่อ .local หาผ่าน mDNS, ชื่ออื่นใช้ DNS คืน false ถ้าหาไม่เจอ
-bool resolveMqttHost(const char* host, IPAddress& out) {
-    if (out.fromString(host)) return true;
+// แปลง broker เป็น IP: ตัวเลข IP ใช้ได้เลย, ชื่อ .local หาผ่าน mDNS, ชื่ออื่นใช้ DNS คืน
+// false ถ้าหาไม่เจอ
+bool resolveMqttHost(const char *host, IPAddress &out) {
+    if (out.fromString(host))
+        return true;
     String name(host);
-    if (!name.endsWith(".local")) return WiFi.hostByName(host, out) == 1;
+    if (!name.endsWith(".local"))
+        return WiFi.hostByName(host, out) == 1;
     static bool mdnsStarted = false;
-    if (!mdnsStarted) mdnsStarted = MDNS.begin(DEVICE_ID);
-    name.remove(name.length() - 6);  // ตัด ".local"
+    if (!mdnsStarted)
+        mdnsStarted = MDNS.begin(DEVICE_ID);
+    name.remove(name.length() - 6); // ตัด ".local"
     out = MDNS.queryHost(name, 1500);
     return (uint32_t)out != 0;
 }
 
 bool mqttConnect() {
-    const char* host = MQTT_HOSTS[nextMqttHost()];
+    const char *host = MQTT_HOSTS[nextMqttHost()];
     IPAddress ip;
     if (!resolveMqttHost(host, ip)) {
         Serial.printf("[MQTT] หา %s ไม่เจอ ลองตัวถัดไป\n", host);
         return false;
     }
     mqtt.setServer(ip, MQTT_PORT);
-    Serial.printf("[MQTT] connecting to %s (%s:%u) ... ", host, ip.toString().c_str(), MQTT_PORT);
+    Serial.printf("[MQTT] connecting to %s (%s:%u) ... ", host,
+                  ip.toString().c_str(), MQTT_PORT);
     // LWT: ถ้าหลุดโดยไม่บอก broker จะประกาศ offline แทน (retain)
     bool ok = mqtt.connect(DEVICE_ID, nullptr, nullptr, TOPIC_STATUS, 1, true,
                            MSG_OFFLINE);
@@ -482,6 +677,32 @@ void setup() {
     lastHrPubMs = millis();
 }
 
+#if HR_SEND_WAVE
+// รวม 50 ค่า (0.5 วินาที) ต่อข้อความ ส่งเฉพาะตอนมีนิ้ว
+void sendHrWave() {
+    static int wave[50];
+    static int count = 0;
+    static uint32_t waveSeq = 0;
+    if (hrOff >= HR_OFF_SAMPLES) {
+        count = 0;
+        return;
+    }
+    wave[count++] = hrRaw;
+    if (count < 50)
+        return;
+    count = 0;
+    if (!mqtt.connected())
+        return;
+    char msg[400];
+    int len = snprintf(msg, sizeof msg, "{\"device_id\":\"%s\",\"seq\":%lu,\"v\":[",
+                       DEVICE_ID, (unsigned long)++waveSeq);
+    for (int i = 0; i < 50; i++)
+        len += snprintf(msg + len, sizeof msg - len, "%s%d", i ? "," : "", wave[i]);
+    snprintf(msg + len, sizeof msg - len, "]}");
+    mqtt.publish("rlgl/wrist/ppg", msg);
+}
+#endif
+
 void loop() {
     // 1) sampling 100 Hz (ทำต่อแม้ Wi-Fi หลุด)
     uint32_t nowUs = micros();
@@ -492,6 +713,9 @@ void loop() {
         uint32_t nowMs = millis();
         sampleImu(nowMs);
         sampleHr(nowMs);
+#if HR_SEND_WAVE
+        sendHrWave();
+#endif
     }
 
     // 2) heart rate publish 1 Hz

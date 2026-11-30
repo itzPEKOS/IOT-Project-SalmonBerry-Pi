@@ -15,7 +15,8 @@
 | Topic | ผู้ส่ง | QoS / retain | field (นอกจากกติการ่วม) |
 |---|---|---|---|
 | `rlgl/wrist/imu` | ESP32 #1 | 0 | `acc_rms` (g), `acc_peak` (g), `gyro_rms` (deg/s) |
-| `rlgl/wrist/heartrate` | ESP32 #1 | 0 | `bpm` (ส่งเฉพาะค่า 45-180) |
+| `rlgl/wrist/heartrate` | ESP32 #1 | 0 | ส่งทุก 1 วินาที: `bpm` (ค่าที่ยืนยันแล้ว หรือค่ายืนยันล่าสุดไม่เกิน 5 วินาที, `0` = ไม่มี ฝั่งรับใช้เฉพาะ 45-180), `valid` (ยืนยันได้ ณ ตอนนี้), `bpm_est` (ค่าประมาณที่ยังไม่ยืนยัน ห้ามแสดงเป็นชีพจรจริง), `q` (ความเป็นจังหวะ 0-1), `raw`, `signal`, `amp`, `motion` |
+| `rlgl/wrist/ppg` | ESP32 #1 | 0 | `v` = ค่า raw 50 ค่าล่าสุด (100 Hz) ส่งทุก 0.5 วินาทีเฉพาะตอนวางนิ้ว ใช้จูนชีพจรเท่านั้น (`HR_SEND_WAVE`) ไม่มีบริการไหนใช้ |
 | `rlgl/station/camera` | ESP32 #2 | 1 / retain | `pan`, `tilt` (องศา), `facing` = `player` (กล้องไม่หันหนีแล้ว: servo ไม่หมุนเองทั้งเกม 1 และตอน calibrate จอยหมุนได้เฉพาะ `SNIPER` และตอนว่าง) |
 | `rlgl/station/button` | ESP32 #2 | 1 | `pressed` = 1 |
 | `rlgl/gateway/finish` | finish-01 (ESP32) | 0* | `touched` = 1, `round_id`, `state` (state ตอนแตะ), `elapsed_s` (วินาทีตั้งแต่ไฟเขียวแรกของรอบ, `null` = ยังไม่เริ่ม), `first` (1 = ครั้งแรกของรอบ), `press_count` |
@@ -24,7 +25,7 @@
 | `rlgl/gateway/replay` | vision | 1 | ส่งหลังอัปโหลดคลิปของรอบสำเร็จ: `round_id`, `video_url`, `moved_at` (วินาทีในคลิปที่กล้องจับได้ว่าขยับ, `null` = ไม่ได้แพ้เพราะกล้อง), `ended_at` (วินาทีในคลิปที่เกมจบ), `duration`, `result`, `reason`, `part`, `joint`, `motion_score`, `clip_started_at`, `moved_ts` (epoch ms) หน้าเว็บใช้ `video.currentTime = moved_at` กระโดดไปจังหวะที่ขยับได้ |
 | `rlgl/game/state` | game | 1 / retain | `round_id`, `state`, `remaining_s` ส่งเมื่อเปลี่ยน และทุก 1 วินาทีระหว่างเล่น `COUNTDOWN` เพิ่ม `starts_in_s` (วินาทีจนถึงไฟเขียว), `intro_s`, `count_s` และ `CALIBRATE_FAILED` เพิ่ม `failed` (ชื่อ sensor คั่นด้วย `,`) |
 | `rlgl/game/result` | game | 1 | `round_id`, `result`, `reason`, `started_at`, `ended_at` (epoch ms), `duration_s` |
-| `rlgl/game/media` | backend | 1 | `round_id`, `status` = `ready`, `video_url` |
+| `rlgl/game/media` | backend | 1 | `round_id`, `status` = `ready`, `video_url`, `file` (ชื่อไฟล์จริงในที่เก็บ: Supabase = `<เลขรอบ 4 หลัก>_<round_id>.mp4` เช่น `0078_1795962741.mp4`, ในเครื่อง = `<round_id>.mp4`) |
 | `rlgl/game/summary` | backend | 1 | `round_id`, `bpm_avg`, `bpm_max`, `red_motion_max`, `red_acc_peak_max`, `red_light_count`, `distance_cm` (ค่าสุดท้ายตอนเล่น), `finish_state` (ไฟตอนแตะเส้นชัย), `closest_call`, `calories_kcal` (ประมาณจาก `rlgl/wrist/imu` ระหว่างเล่น: ความเร่ง → MET + gyro เพิ่มได้ถึง 1.5 MET × น้ำหนัก `RLGL_PLAYER_WEIGHT_KG` ดู `laptop/web/backend/calories.py`) (ค่าที่ไม่มีข้อมูลจะไม่ถูกส่ง; `red_acc_peak_max` ไม่นับ 200 ms สุดท้ายก่อนเปลี่ยนเป็นไฟเขียว) |
 | `rlgl/status/<device_id>` | ทุกอุปกรณ์ | 1 / retain, ตั้ง LWT | `status` = `online`, `offline` |
 

@@ -296,6 +296,12 @@ class Store:
         if values and valid_round_id(payload.get("round_id")):
             self._update(payload["round_id"], values)
 
+    def clip_name(self, round_id):
+        """ชื่อคลิปใน cloud (ไม่มี .mp4): เลขรอบ 4 หลักนำหน้า เรียงตามชื่อแล้วได้ลำดับรอบ เช่น 0078_1795962741
+        ต่อท้ายด้วย round_id กันชื่อชน (เลขรอบเริ่มนับใหม่ถ้าฐานข้อมูลถูกล้าง) รอบที่ไม่มีในฐานข้อมูลใช้ round_id อย่างเดียว"""
+        row = self._one("SELECT id FROM rounds WHERE round_id = ?", round_id)
+        return f"{row['id']:04d}_{round_id}" if row else round_id
+
     def set_clip(self, round_id, filename):
         self._update(round_id, {"clip_file": filename})
 
