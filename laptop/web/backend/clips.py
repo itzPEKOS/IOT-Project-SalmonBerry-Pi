@@ -75,7 +75,8 @@ class LocalClips:
 
 
 class SupabaseClips:
-    """เก็บใน Supabase Storage (bucket แบบ private) หน้าเว็บเล่นผ่านลิงก์ชั่วคราว"""
+    """เก็บใน Supabase Storage (bucket แบบ private) หน้าเว็บเล่นผ่านลิงก์ชั่วคราว
+    name = ชื่อไฟล์ใน bucket ไม่มี .mp4 (backend ใส่เลขรอบนำหน้า เช่น 0078_1795962741)"""
     cloud = True
 
     def __init__(self, url, key, bucket="clips", ttl_s=3600, transport=None, clock=time.time, timeout_s=120):
@@ -86,7 +87,7 @@ class SupabaseClips:
         if not key.startswith("sb_"):
             headers["Authorization"] = f"Bearer {key}"
         self.http = httpx.Client(headers=headers, transport=transport, timeout=timeout_s)
-        self.links = {}  # round_id -> (ลิงก์, หมดอายุเมื่อ)
+        self.links = {}  # ชื่อไฟล์ -> (ลิงก์, หมดอายุเมื่อ)
 
     def _call(self, method, path, **kwargs):
         try:
@@ -97,24 +98,24 @@ class SupabaseClips:
             raise UploadFailed(f"Supabase answered {response.status_code}: {response.text[:200]}")
         return response
 
-    def save(self, path, round_id):
+    def save(self, path, name):
         with open(path, "rb") as handle:
-            self._call("POST", f"/object/{self.bucket}/{round_id}.mp4", content=handle.read(),
+            self._call("POST", f"/object/{self.bucket}/{name}.mp4", content=handle.read(),
                        headers={"Content-Type": MP4_TYPE, "x-upsert": "true", "Cache-Control": "3600"})
-        self.links.pop(round_id, None)
+        self.links.pop(name, None)
 
-    def signed_url(self, round_id):
-        cached = self.links.get(round_id)
+    def signed_url(self, name):
+        cached = self.links.get(name)
         now = self.clock()
         if cached and cached[1] - now > REFRESH_BEFORE_S:
             return cached[0]
-        response = self._call("POST", f"/object/sign/{self.bucket}/{round_id}.mp4", json={"expiresIn": self.ttl_s})
+        response = self._call("POST", f"/object/sign/{self.bucket}/{name}.mp4", json={"expiresIn": self.ttl_s})
         try:
             relative = response.json()["signedURL"]
         except (ValueError, KeyError, TypeError) as error:
             raise UploadFailed("Supabase did not return a signed link") from error
         link = f"{self.base}{relative}"
-        self.links[round_id] = (link, now + self.ttl_s)
+        self.links[name] = (link, now + self.ttl_s)
         return link
 
 

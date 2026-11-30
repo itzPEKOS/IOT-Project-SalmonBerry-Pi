@@ -188,7 +188,8 @@ class Hub:
         elif topic == SUMMARY:
             self.store.save_summary(payload)
         elif topic == MEDIA:
-            self.store.set_clip(payload["round_id"], f"{payload['round_id']}.mp4")
+            # file = ชื่อไฟล์จริงในที่เก็บ (cloud มีเลขรอบนำหน้า) ข้อความเก่าไม่มี field นี้
+            self.store.set_clip(payload["round_id"], payload.get("file") or f"{payload['round_id']}.mp4")
 
     def _record_round_start(self, round_id, state, mode):
         # state เป็น retained: WIN, GAME_OVER, IDLE อาจเป็นของรอบเก่าที่ถูกส่งซ้ำ จึงไม่สร้างรอบจากค่าเหล่านี้
@@ -412,7 +413,10 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
             if kind == "mjpeg":
                 mp4 = work / f"{round_id}.mp4"
                 await run_in_threadpool(mjpeg_to_mp4, received, mp4, fps or 15, settings.ffmpeg)
-            await run_in_threadpool(clips.save, mp4, round_id)
+            # cloud: ชื่อไฟล์มีเลขรอบนำหน้า (เรียงใน Supabase ตามลำดับรอบ) ส่วนในเครื่องใช้ round_id ตามเดิม
+            # เพราะ /clips/<round_id>.mp4 เปิดไฟล์ในโฟลเดอร์ตรง ๆ
+            name = store.clip_name(round_id) if clips.cloud else round_id
+            await run_in_threadpool(clips.save, mp4, name)
         except ConversionFailed as error:
             log.warning("clip %s could not be converted: %s", round_id, error)
             raise HTTPException(422, "the frames could not be turned into a video")
@@ -427,7 +431,7 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
 
         # ลิงก์ของ laptop ไม่หมดอายุและไม่มี token ของ cloud (ส่งต่อทาง MQTT และเก็บใน InfluxDB ได้)
         url = clip_url(request, round_id)
-        hub.send(MEDIA, {"round_id": round_id, "status": "ready", "video_url": url})
+        hub.send(MEDIA, {"round_id": round_id, "status": "ready", "video_url": url, "file": f"{name}.mp4"})
         return {"url": url}
 
     @app.get("/api/health")
@@ -455,8 +459,8 @@ def create_app(settings, publisher=None, clips=None, insights_service=None):
             row = store.round(round_id) if name.endswith(".mp4") and ROUND_ID.fullmatch(round_id) else None
             if not row or not row["clip_file"]:
                 raise HTTPException(404, "no clip for this round")
-            try:
-                link = await run_in_threadpool(clips.signed_url, round_id)
+            try:  # ชื่อไฟล์จริงใน cloud (คลิปเก่าชื่อ <round_id>.mp4 คลิปใหม่มีเลขรอบนำหน้า)
+                link = await run_in_threadpool(clips.signed_url, row["clip_file"].removesuffix(".mp4"))
             except UploadFailed as error:
                 log.warning("cannot get a link for %s: %s", round_id, error)
                 raise HTTPException(503, "the cloud is not reachable right now")

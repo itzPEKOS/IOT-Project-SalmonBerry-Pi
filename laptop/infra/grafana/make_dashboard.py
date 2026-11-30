@@ -116,8 +116,8 @@ stat("ชีพจร (BPM)", "heartrate", "bpm", 12, 1, where=BPM_OK,
 stat("ระยะผู้เล่น", "distance", "distance_cm", 16, 1, unit="suffix: cm")
 stat("FPS กล้อง", "vision", "fps", 20, 1)
 
-series("ชีพจร (เฉพาะค่า 45-180)", "heartrate", "bpm", 0, 5, name="BPM", where=BPM_OK,
-       empty="ยังไม่มีชีพจรที่วัดได้ (ดูสัญญาณดิบด้านล่าง)")
+series("ชีพจร (BPM)", "heartrate", "bpm", 0, 5, name="BPM", where=BPM_OK,
+       empty="ยังไม่มีชีพจรที่วัดได้")
 series("ระยะผู้เล่น", "distance", "distance_cm", 12, 5, name="cm")
 # เส้นเกณฑ์เป็นค่าตัวอย่าง ต้องปรับตามผล calibrate
 series("ข้อมือ: acc_peak (เส้นเกณฑ์ตัวอย่าง 0.3 g)", "imu", "acc_peak", 0, 12, fn="max", limit=0.3, name="acc_peak (g)")
@@ -129,17 +129,13 @@ series("กล้อง: การขยับเทียบเกณฑ์ต�
        empty="ยังไม่มีไฟแดงในช่วงเวลานี้ (Pi ส่งค่านี้เฉพาะตอนไฟแดง)")
 series("กล้อง: FPS", "vision", "fps", 12, 19, name="fps")
 
-# สัญญาณดิบของ KY-039 (ADC 0-4095) ใช้ดูว่าเซนเซอร์ทำงานไหม: ค่าค้างที่ 4095 หรือ 0 = สายหรือแรงดันผิด
-series("ชีพจร: สัญญาณดิบ KY-039 (raw, 0-4095)", "heartrate", "raw", 0, 26, name="raw")
-series("ชีพจร: ทุกค่า bpm ที่ ESP ส่ง (0 = วัดไม่ได้)", "heartrate", "bpm", 12, 26, fn="last", name="bpm")
-
-row("ประวัติ (ตารางย้อนหลัง 7 วัน)", 33)
-table("ผลแต่ละรอบ", history("game_result", ["round_id", "result", "reason", "duration_s"]), 0, 34, 12, 9, window="7d",
+row("ประวัติ (ตารางย้อนหลัง 7 วัน)", 26)
+table("ผลแต่ละรอบ", history("game_result", ["round_id", "result", "reason", "duration_s"]), 0, 27, 12, 9, window="7d",
       columns=["_time", "result", "reason", "duration_s", "round_id"])
 table("สรุปของรอบ", history("game_summary", ["round_id", "bpm_avg", "bpm_max", "red_motion_max",
-                                             "red_acc_peak_max", "red_light_count"]), 12, 34, 12, 9, window="7d",
+                                             "red_acc_peak_max", "red_light_count"]), 12, 27, 12, 9, window="7d",
       columns=["_time", "bpm_avg", "bpm_max", "red_motion_max", "red_acc_peak_max", "red_light_count", "round_id"])
-table("คลิปวิดีโอ", history("media", ["round_id", "status", "video_url"]), 0, 43, 12, 8, window="7d",
+table("คลิปวิดีโอ", history("media", ["round_id", "status", "video_url"]), 0, 36, 12, 8, window="7d",
       columns=["_time", "round_id", "status", "video_url"],
       overrides=[{"matcher": {"id": "byName", "options": "video_url"},
                   "properties": [{"id": "links", "value": [{"title": "เปิดวิดีโอ", "url": "${__value.raw}",
@@ -148,7 +144,7 @@ table("สถานะอุปกรณ์",
       source("device_status", "status") +
       '\n  |> group(columns: ["device_id"])\n  |> sort(columns: ["_time"])\n  |> last()\n  |> group()'
       '\n  |> keep(columns: ["device_id", "_value", "_time"])\n  |> rename(columns: {_value: "status"})',
-      12, 43, 12, 8, window="7d", columns=["device_id", "status", "_time"])
+      12, 36, 12, 8, window="7d", columns=["device_id", "status", "_time"])
 
 dashboard = {
     "uid": "rlgl-main",
