@@ -11,7 +11,7 @@ import {
 } from "./logic.js";
 import { fillSprites, sprite } from "./sprites.js";
 import { bpmChart, timelineChart } from "./charts.js";
-import { Sound, lightVoice, musicFor, songStart } from "./sound.js";
+import { Sound, danceSound, lightVoice, musicFor, songStart } from "./sound.js";
 
 const params = new URLSearchParams(location.search);
 const ROLE = params.get("role") === "viewer" ? "viewer" : "display";
@@ -151,7 +151,7 @@ function soundFor(before, payload) {
   const was = before?.round_id === payload.round_id ? before?.state : null;
   const state = payload.state;
   if (state === "COUNTDOWN" && was !== "COUNTDOWN") {
-    // count_down.mp3 เริ่มพร้อมเลข 3 (หลัง animation intro_s)
+    // countdown.wav เริ่มพร้อมเลข 3 (หลัง animation intro_s)
     const lead = num(payload.starts_in_s) && num(payload.count_s) ? payload.starts_in_s - payload.count_s : 0;
     sound.play("countdown", Math.max(0, lead * 1000));
   } else if (was === "COUNTDOWN" && state === "DANCE") {
@@ -172,6 +172,11 @@ function soundFor(before, payload) {
     const hitsUp = num(payload.hits) && num(before?.hits) && payload.hits > before.hits;
     if (shotsUp) sound.play("shoot");
     if (hitsUp) sound.play("hit", shotsUp ? 150 : 0);
+  }
+  const dance = danceSound(before, payload);  // JUST DANCE: แตะโดนวงกลม / PERFECT / GOOD / MISS
+  if (dance) {
+    if (dance !== "dance_hit") sound.stop("dance_perfect"), sound.stop("dance_good");  // ท่าติดกันเร็ว: ไม่ให้เสียงผลซ้อนกัน
+    sound.play(dance);
   }
   if ((state === "WIN" || state === "GAME_OVER") && was && was !== state) {
     // sniper มีผู้ชนะเสมอ (runner รอด หรือ sniper ยิงครบ) → เสียงชนะ, เกม 1 แพ้ → เสียงแพ้

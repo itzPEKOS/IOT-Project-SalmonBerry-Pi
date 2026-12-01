@@ -3,16 +3,21 @@
 
 const BASE = "/sfx/";
 const EFFECTS = {
-  click: { file: "click.wav", volume: 0.45 },
-  countdown: { file: "count_down.mp3", volume: 0.9 },  // ปี๊บทุก 1 วิ: 3, 2, 1 แล้ว GO ที่ 3.0 วิ (ตรงกับ count_s 3 วิ)
-  shoot: { file: "shoot.mp3", volume: 0.8 },
-  hit: { file: "hit.mp3", volume: 0.9, start: 0.6 },    // ไฟล์เงียบ 0.6 วิแรก: ข้ามไป ให้ดังทันทีที่โดน
-  win: { file: "win.mp3", volume: 0.9 },
-  lose: { file: "lose.mp3", volume: 0.9, start: 0.3 },
-  green: { file: "voice_green.mp3", volume: 1.0 },  // เกม 1: เสียงพูด "Green light" ตอนไฟเขียว
-  red: { file: "voice_red.mp3", volume: 1.0 },      // เกม 1: เสียงพูด "Red light" ตอนกดเปลี่ยนเป็นไฟแดง (เริ่มช่วงเตือน)
+  click: { file: "ui_click.wav", volume: 0.4 },
+  countdown: { file: "countdown.wav", volume: 0.9 },  // ปี๊บทุก 1 วิ: 3, 2, 1 แล้ว GO ที่ 3.0 วิ (ตรงกับ count_s 3 วิ)
+  shoot: { file: "sniper_shoot.wav", volume: 0.8 },
+  hit: { file: "sniper_hit.wav", volume: 0.9 },
+  win: { file: "win.wav", volume: 0.9 },
+  lose: { file: "lose.wav", volume: 0.9 },
+  green: { file: "voice_green.wav", volume: 1.0 },  // เกม 1: เสียงพูด "Green light" ตอนไฟเขียว
+  red: { file: "voice_red.wav", volume: 1.0 },      // เกม 1: เสียงพูด "Red light" ตอนกดเปลี่ยนเป็นไฟแดง (เริ่มช่วงเตือน)
+  // เกม 3 JUST DANCE (ดังทับเพลงเต้น)
+  dance_hit: { file: "dance_hit.ogg", volume: 0.5 },          // แตะโดนวงกลม (ท่ายังไม่ครบ)
+  dance_perfect: { file: "dance_perfect.wav", volume: 0.8 },  // ผลท่า PERFECT
+  dance_good: { file: "dance_good.wav", volume: 0.8 },        // ผลท่า GOOD
+  dance_miss: { file: "dance_combobreak.ogg", volume: 0.7 },  // ผลท่า MISS (combo หาย)
 };
-const GO_TAIL_MS = 500;  // ปี๊บ GO ของ count_down.mp3 ยาวเลย GO ไปครึ่งวินาที: "Green light" แรกรอให้ปี๊บจบก่อน
+const GO_TAIL_MS = 500;  // ปี๊บ GO ของ countdown.wav ยาวเลย GO ไปครึ่งวินาที: "Green light" แรกรอให้ปี๊บจบก่อน
 // เพลงพื้นหลัง: ชื่อ → รายการไฟล์ (หลายไฟล์ = เล่นต่อกันวนไป)
 const MUSIC = {
   lobby: ["bgm_christmas_1.mp3", "bgm_christmas_2.mp3"],  // หน้าเลือกเกม, calibrate, scoreboard
@@ -217,6 +222,21 @@ export function lightVoice(was, state) {
   if (state === "TRANSITION" && was === "GREEN_LIGHT") return { name: "red", delayMs: 0 };
   if (state === "RED_LIGHT" && was === "GREEN_LIGHT") return { name: "red", delayMs: 0 };  // ไม่มีช่วงเตือน
   return null;
+}
+
+/** เสียงของ JUST DANCE จากข้อความ state สองอันติดกันในรอบเดียวกัน (engine ส่ง state ทันทีที่แตะโดน / ตัดสินท่า)
+ * ผลท่าใหม่ (นับ perfect / good / miss เพิ่ม) → เสียงผล, แตะโดนวงกลมเพิ่มในท่าเดิมแต่ยังไม่ครบ → เสียงแตะ
+ * คืนชื่อเสียง หรือ null */
+export function danceSound(before, payload) {
+  if (!before || before.round_id !== payload?.round_id || before.state !== "DANCE") return null;
+  const up = (key) => Number.isFinite(payload[key]) && Number.isFinite(before[key]) && payload[key] > before[key];
+  if (up("perfect")) return "dance_perfect";
+  if (up("good")) return "dance_good";
+  if (up("miss")) return "dance_miss";
+  if (payload.state !== "DANCE" || payload.pose_n !== before.pose_n) return null;
+  const parts = (msg) => String(msg?.touched ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+  const was = new Set(parts(before));
+  return parts(payload).some((p) => !was.has(p)) ? "dance_hit" : null;
 }
 
 export function musicFor({ tab, screen, state, song }) {

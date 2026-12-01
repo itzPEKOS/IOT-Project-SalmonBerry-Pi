@@ -440,7 +440,23 @@ test("previous and next shot from the playhead", () => {
 });
 
 // ---------- เสียง ----------
-import { lightVoice, musicFor, songStart } from "../../frontend/js/sound.js";
+import { danceSound, lightVoice, musicFor, songStart } from "../../frontend/js/sound.js";
+
+test("just dance sounds: circle touched, then PERFECT / GOOD / MISS", () => {
+  const s = (o) => ({ round_id: 7, state: "DANCE", pose_n: 3, perfect: 1, good: 0, miss: 0, touched: "", ...o });
+  assert.equal(danceSound(s(), s({ touched: "left_hand" })), "dance_hit");
+  assert.equal(danceSound(s({ touched: "left_hand" }), s({ touched: "left_hand" })), null);           // ไม่ได้แตะเพิ่ม
+  assert.equal(danceSound(s({ touched: "left_hand" }), s({ touched: "left_hand,right_foot" })), "dance_hit");
+  assert.equal(danceSound(s({ touched: "left_hand" }), s({ touched: "left_hand,head", perfect: 2 })), "dance_perfect");  // แตะครบ = เสียงผลอย่างเดียว
+  assert.equal(danceSound(s(), s({ good: 1 })), "dance_good");
+  assert.equal(danceSound(s(), s({ miss: 1 })), "dance_miss");
+  assert.equal(danceSound(s({ touched: "head" }), s({ pose_n: 4 })), null);                          // ท่าใหม่: ไม่ใช่การแตะ
+  assert.equal(danceSound(s({ touched: "head" }), s({ pose_n: 4, touched: "head" })), null);
+  assert.equal(danceSound(s(), s({ state: "WIN", perfect: 2 })), "dance_perfect");                    // ท่าสุดท้ายตัดสินตอนจบรอบ
+  assert.equal(danceSound(null, s({ perfect: 5 })), null);                                           // เพิ่งเปิดหน้าเว็บกลางรอบ
+  assert.equal(danceSound(s({ round_id: 6 }), s({ perfect: 5 })), null);                             // รอบใหม่
+  assert.equal(danceSound(s({ state: "COUNTDOWN" }), s({ touched: "head" })), null);
+});
 
 test("red light / green light voice plays when the light changes", () => {
   assert.deepEqual(lightVoice("COUNTDOWN", "GREEN_LIGHT"), { name: "green", delayMs: 500 });  // รอปี๊บ GO จบ
