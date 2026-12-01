@@ -17,7 +17,7 @@ pi_client.py: งานฝั่ง Pi (gateway) สำหรับโหมด 
                                 (+ moved, part, joint, joint_x, joint_y, valid, n_joints)
                          QoS 1  event="moved" ตอนจับได้ครั้งแรกของรอบ / event="calibrated" ตอน calibrate เสร็จ
                          QoS 0  นอกไฟแดงส่งสรุป fps ทุก 1 วินาที (event="heartbeat")
-    rlgl/gateway/progress QoS 0 เกม 1: ระยะของผู้เล่นจากกล้อง (แทน ultrasonic) ~5 ครั้ง/วินาที ช่วงไฟแดง (--distance-states):
+    rlgl/gateway/progress QoS 0 เกม 1: ระยะของผู้เล่นจากกล้อง (แทน ultrasonic) ~5 ครั้ง/วินาที ตลอดเกมที่เห็นตัว (--distance-states):
                                 distance_cm (เหลืออีกกี่ cm ถึงเส้นชัย), progress (0 = เส้นเริ่ม, 1 = เส้นชัย), scale, source="camera"
                          QoS 1  ตอน calibrate เสร็จ: distance_cm = --track-cm, progress 0 (ตำแหน่งตอน calibrate = เส้นเริ่ม)
     rlgl/gateway/replay  QoS 1  ส่งคลิปของรอบสำเร็จแล้ว: round_id, video_url, moved_at (วินาทีในคลิปที่กล้องจับได้ว่าขยับ, null = ไม่ได้แพ้เพราะกล้อง),
@@ -781,11 +781,15 @@ class CameraDistance:
 
     PAIRS = {"shoulders": (5, 6), "hips": (11, 12), "torso_l": (5, 11), "torso_r": (6, 12), "eyes": (1, 2), "ears": (3, 4)}
 
-    def __init__(self, track_cm=300.0, offset_cm=40.0, min_conf=0.5, smooth=7):
+    def __init__(self, track_cm=300.0, offset_cm=40.0, min_conf=0.5, smooth=5, jump=1.6, confirm=8):
         self.track_cm, self.offset_cm, self.min_conf = float(track_cm), float(offset_cm), min_conf
         self.base = {}                        # ขนาดแต่ละคู่ตอนยืนที่เส้นเริ่ม (px)
         self.samples = {}                     # ตอน CALIBRATE: ชื่อ → [px]
         self.recent = deque(maxlen=smooth)    # scale ล่าสุดไว้หาค่ากลาง (ลดกระตุก)
+        self.jump, self.confirm = jump, confirm
+        self.odd = []                         # ค่าที่กระโดดจากเดิมเกิน jump เท่า (อาจเป็นคนอื่น) รอดูว่าต่อเนื่องไหม
+        self.last = None                      # ข้อความล่าสุดที่ส่ง / เหตุผลที่ไม่ส่ง (ไว้พิมพ์บอกบนจอ Pi)
+        self.why = "ยังไม่ calibrate"
 
     def sizes(self, cur, shape=None):
         """{ชื่อ: ระยะ px} เฉพาะคู่ที่ทั้งสองจุดมั่นใจและอยู่ในภาพ"""
@@ -806,6 +810,7 @@ class CameraDistance:
     def start_calibration(self):
         self.samples, self.base = {}, {}
         self.recent.clear()
+        self.odd, self.last, self.why = [], None, "กำลัง calibrate"
 
     def add_calibration(self, cur, shape=None):
         for name, d in self.sizes(cur, shape).items():
@@ -815,6 +820,8 @@ class CameraDistance:
         self.base = {k: float(np.median(v)) for k, v in self.samples.items() if len(v) >= min_frames}
         self.samples = {}
         self.recent.clear()
+        self.odd = []
+        self.why = "รอผู้เล่น" if self.base else "calibrate ไม่ได้: กล้องไม่เห็นไหล่ / ลำตัว (จะจำใหม่ตอนเห็นตัวครั้งแรก)"
         return bool(self.base)
 
     @property
@@ -834,18 +841,49 @@ class CameraDistance:
         return float(np.median(ratios))
 
     def update(self, cur, shape=None):
-        """คืนข้อความ rlgl/gateway/progress หรือ None (ยังไม่ calibrate / เห็นตัวไม่พอ)"""
+        """คืนข้อความ rlgl/gateway/progress หรือ None (เห็นตัวไม่พอ / ค่ากระโดดผิดปกติ)
+        ยังไม่มีค่าตอนเส้นเริ่ม (calibrate ไม่เห็นตัว / Pi เพิ่งเปิดกลางรอบ): จำขนาดที่เห็นครั้งแรกเป็นเส้นเริ่มแทน"""
         if not self.ready:
-            return None
+            self.add_calibration(cur, shape)
+            if not any(len(v) >= 5 for v in self.samples.values()) or not self.finish_calibration():
+                self.why = "ยังไม่ได้จำขนาดตัวที่เส้นเริ่ม (ไม่เห็นตัว)"
+                return None
+            print(f"distance: ไม่ได้ calibrate มาก่อน ใช้ตำแหน่งตอนนี้เป็นเส้นเริ่ม {self.describe()}")
         s = self.scale(cur, shape)
         if s is None:
+            self.why = "ไม่เห็นตัว / เห็นไม่พอ (ไหล่ ลำตัว)"
             return None
-        self.recent.append(s)
+        ref = float(np.median(self.recent)) if self.recent else None
+        if ref is not None and not (1 / self.jump <= s / ref <= self.jump):
+            # กระโดดทีเดียวเกิน 1.6 เท่า: น่าจะเป็นคนอื่น (เช่นตอนกล้องหันหนี) ต้องเจอค่าใหม่ติดกัน confirm เฟรมถึงเชื่อ
+            self.odd.append(s)
+            if len(self.odd) < self.confirm or max(self.odd) / min(self.odd) > 1.3:
+                if max(self.odd) / min(self.odd) > 1.3:
+                    self.odd = self.odd[-1:]
+                self.why = f"ข้ามค่าที่กระโดด ({ref:.2f} → {s:.2f})"
+                return None
+            self.recent.clear()
+            self.recent.extend(self.odd[-self.recent.maxlen:])
+        else:
+            self.recent.append(s)
+        self.odd = []
         s = float(np.median(self.recent))
         far = self.track_cm + self.offset_cm
         left = min(self.track_cm, max(0.0, far / max(s, 1e-3) - self.offset_cm))
-        return {"distance_cm": round(left, 1), "progress": round(1 - left / self.track_cm, 3), "scale": round(s, 3),
-                "source": "camera"}
+        self.last = {"distance_cm": round(left, 1), "progress": round(1 - left / self.track_cm, 3), "scale": round(s, 3),
+                     "source": "camera"}
+        self.why = None
+        return self.last
+
+    def describe(self):
+        return ", ".join(f"{k} {v:.0f}px" for k, v in self.base.items())
+
+    def status(self):
+        """บรรทัดสถานะไว้พิมพ์บนจอ Pi ทุก 1 วินาที"""
+        if self.why or self.last is None:
+            return f"distance: {self.why or 'รอ'}"
+        m = self.last
+        return f"distance: เดินมาแล้ว {self.track_cm - m['distance_cm']:.0f}/{self.track_cm:.0f} cm ({m['progress'] * 100:.0f}%)  ตัวใหญ่ขึ้น ×{m['scale']:.2f}"
 
     def start_msg(self):
         """ตอน calibrate เสร็จ: ผู้เล่นอยู่ที่เส้นเริ่ม = ยังไม่ได้เดิน"""
@@ -1383,7 +1421,7 @@ class App:
         aim = SniperAim(box_w=a.box_w, box_h=a.box_h, limit=a.lock_limit, mode=a.aim_mode, margin=a.hit_margin)
         dance = DanceTargets(radius=a.dance_radius)
         dist = CameraDistance(track_cm=a.track_cm, offset_cm=a.finish_offset_cm)
-        t_dist = 0.0
+        t_dist = t_dist_log = 0.0
         mode = None  # โหมดของรอบ (จาก rlgl/game/state) รอบ dance ภาพกลับซ้าย-ขวา
         mq = None if a.sim else link
         det = MotionDetector(DetectorConfig(k_sigma=a.k))
@@ -1447,7 +1485,9 @@ class App:
                     if state == "CALIBRATE" and dist.finish_calibration() and mq:
                         # ระยะของเกม 1: ตำแหน่งตอน calibrate = เส้นเริ่ม (เดินมาแล้ว 0 m)
                         mq.publish("rlgl/gateway/progress", dist.start_msg(), qos=1)
-                        print(f"distance: จำขนาดตัวที่เส้นเริ่มแล้ว {', '.join(f'{k} {v:.0f}px' for k, v in dist.base.items())}")
+                        print(f"distance: จำขนาดตัวที่เส้นเริ่มแล้ว {dist.describe()}")
+                    elif state == "CALIBRATE":
+                        print(f"distance: {dist.why}")
                     if state == "CALIBRATE":
                         info = det.finish_calibration()
                         print("calibrated:", {k: info.get(k) for k in ("frames", "noise_factor", "ok", "msg")})
@@ -1483,12 +1523,15 @@ class App:
                 r = det.update(now, cur)
                 if state == "CALIBRATE":
                     dist.add_calibration(cur, frame.shape)
-                elif state in a.distance_states and mode in (None, "rlgl") and mq and now - t_dist >= 0.2:
-                    # กล้องหันหาผู้เล่นตอนไฟแดง (ไฟเขียว servo หันหนี เห็นแต่คนดู) ส่งระยะ 5 ครั้ง/วินาที
+                elif state in a.distance_states and mode in (None, "rlgl"):
+                    # ระยะของเกม 1 จากขนาดตัวในภาพ ส่ง 5 ครั้ง/วินาที (ไม่เห็นตัว เช่นตอน servo หันกล้องหนี = ค้างค่าเดิม)
                     d_msg = dist.update(cur, frame.shape)
-                    if d_msg is not None:
+                    if d_msg is not None and mq and now - t_dist >= 0.2:
                         t_dist = now
                         mq.publish("rlgl/gateway/progress", d_msg, qos=0)
+                    if now - t_dist_log >= 1.0:
+                        t_dist_log = now
+                        print(f"  [{state}] {dist.status()}")
 
                 # ----- publish
                 visible = 0 if cur is None else int((np.asarray(cur[1]) > 0.5).sum())  # จุดบนตัว (จาก 17) ที่กล้องเห็นชัด
@@ -1707,9 +1750,9 @@ def main():
                     help="เกม 1: ระยะจากเส้นเริ่มถึงเส้นชัย (ต้องเท่ากับ RLGL_TRACK_CM ของ backend)")
     ap.add_argument("--finish-offset-cm", type=float, default=40.0,
                     help="เกม 1: กล้องอยู่หลังจุดที่ผู้เล่นยืนแตะเส้นชัยกี่ cm (ใช้แปลงขนาดตัวเป็นระยะ)")
-    ap.add_argument("--distance-states", default="RED_LIGHT",
-                    help="เกม 1: ส่งระยะจากกล้องช่วงไหน (คั่นด้วย ,) ปกติแค่ RED_LIGHT เพราะไฟเขียว servo หันกล้องหนี "
-                         "ถ้ากล้องตั้งนิ่งหันหาผู้เล่นตลอดใช้ RED_LIGHT,GREEN_LIGHT,TRANSITION")
+    ap.add_argument("--distance-states", default="COUNTDOWN,GREEN_LIGHT,TRANSITION,RED_LIGHT",
+                    help="เกม 1: ส่งระยะจากกล้องช่วงไหน (คั่นด้วย ,) ค่าที่กระโดดเกิน 1.6 เท่า (เช่นกล้องหันไปเจอคนดู) จะถูกข้าม "
+                         "ถ้ายังมีปัญหาตอน servo หันหนีให้ใช้แค่ RED_LIGHT")
     ap.add_argument("--calib", type=float, default=5.0, help="(--sim) วินาทีที่ให้ยืนนิ่งตอนเริ่ม")
     ap.add_argument("--backend", default=os.environ.get("RLGL_BACKEND"),
                     help="backend ของเว็บ เช่น http://172.20.10.3:8000 (ส่งคลิปไปที่ /clips)")
