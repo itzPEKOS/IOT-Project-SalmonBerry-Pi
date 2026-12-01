@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  clock, countdown, screenFor, causeText, partName, progress, bpmFresh, Recorder, whatHappened, roundLabel,
+  clock, countdown, screenFor, causeText, partName, progress, bpmFresh, Recorder, whatHappened, roundLabel, liveDistanceCm,
   countdownPhase, roundLimit, controlsFor, duelOutcome, shotStats, shotMarks, clipOffset, nearShot, percent,
   SNIPER_LIMIT_S, heartReading,
 } from "../../frontend/js/logic.js";
@@ -273,6 +273,33 @@ test("what happened lists each red light and the ending", () => {
   ]);
   assert.equal(rows[1].detail, "Froze at 0.9 m");
   assert.equal(rows[2].detail, "Max motion 0.82 at 0.9 m");
+});
+
+test("camera distance from the Pi wins over ultrasonic for its own round", () => {
+  const cam = { round_id: "r2", distance_cm: 180, progress: 0.4 };
+  assert.equal(liveDistanceCm(cam, { distance_cm: 30 }, "r2"), 180);
+  assert.equal(liveDistanceCm(cam, { distance_cm: 30 }, "r3"), 30);   // กล้องของรอบเก่า
+  assert.equal(liveDistanceCm(null, { distance_cm: 30 }, "r3"), 30);  // ยังไม่มีกล้อง = ultrasonic
+  assert.equal(liveDistanceCm(null, null, "r3"), null);
+});
+
+test("once the camera measures the round, ultrasonic samples are dropped", () => {
+  const rec = new Recorder();
+  feed(rec, [
+    [0, S, { round_id: "r1", state: "GREEN_LIGHT" }],
+    [1000, "rlgl/gateway/distance", { distance_cm: 280 }],
+    [3000, S, { round_id: "r1", state: "RED_LIGHT" }],
+    [3500, "rlgl/gateway/progress", { round_id: "r1", distance_cm: 210, progress: 0.3 }],
+    [4000, "rlgl/gateway/distance", { distance_cm: 20 }],
+    [4200, "rlgl/gateway/progress", { round_id: "old", distance_cm: 5 }],
+    [6000, S, { round_id: "r1", state: "GREEN_LIGHT" }],
+    [8000, S, { round_id: "r1", state: "RED_LIGHT" }],
+    [8300, "rlgl/gateway/progress", { round_id: "r1", distance_cm: 120, progress: 0.6 }],
+  ]);
+  assert.deepEqual(rec.timeline().distance, [{ t: 3.5, cm: 210 }, { t: 8.3, cm: 120 }]);
+  const rows = whatHappened(rec.timeline(), 300);
+  assert.equal(rows[1].detail, "Froze at 0.9 m");
+  assert.equal(rows[2].detail, "Froze at 1.8 m");
 });
 
 test("the timeline also reads the Pi field name score", () => {

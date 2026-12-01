@@ -14,6 +14,7 @@ HEARTRATE = "rlgl/wrist/heartrate"
 IMU = "rlgl/wrist/imu"
 VISION = "rlgl/gateway/vision"
 DISTANCE = "rlgl/gateway/distance"
+CAMERA_DISTANCE = "rlgl/gateway/progress"  # ระยะจากกล้อง (pi_client.py) มีในรอบไหน ใช้แทน ultrasonic
 
 BPM_MIN, BPM_MAX = 45, 180
 # SNIPER = กำลังเล่นโหมด sniper, DANCE = กำลังเล่น JUST DANCE (ไม่มีไฟเขียว/แดง)
@@ -42,6 +43,7 @@ class RoundNumbers:
     red_light_count: int = 0
     closest_call: float | None = None  # คะแนนการขยับเทียบเกณฑ์ที่สูงสุดตอนไฟแดง (1.0 = ถึงเกณฑ์)
     distance_cm: float | None = None
+    camera_distance: bool = False  # รอบนี้ได้ระยะจากกล้องแล้ว: ไม่เอา ultrasonic มาทับ
     calories_kcal: float = 0.0   # ประมาณจาก IMU ข้อมือตลอดช่วงเล่น (ทั้งสองโหมด)
     imu_playing: int = 0         # จำนวนข้อความ IMU ที่ใช้คิดแคลอรี
     last_playing_state: str | None = None
@@ -107,7 +109,12 @@ class GameTracker:
         elif topic == VISION and self.state == "RED_LIGHT":
             self.numbers.red_motion_max = _highest(self.numbers.red_motion_max, motion_raw(payload))
             self.numbers.closest_call = _highest(self.numbers.closest_call, motion_ratio(payload))
-        elif topic == DISTANCE and self.state in PLAYING:
+        elif topic == CAMERA_DISTANCE:
+            same_round = not payload.get("round_id") or payload.get("round_id") == self.round_id
+            if same_round and is_number(payload.get("distance_cm")):
+                self.numbers.distance_cm = payload["distance_cm"]
+                self.numbers.camera_distance = True
+        elif topic == DISTANCE and self.state in PLAYING and not self.numbers.camera_distance:
             if is_number(payload.get("distance_cm")):
                 self.numbers.distance_cm = payload["distance_cm"]
         elif topic == IMU and self.state in PLAYING:

@@ -5,6 +5,7 @@ const STATE = "rlgl/game/state";
 const RESULT = "rlgl/game/result";
 const HEART = "rlgl/wrist/heartrate";
 const DISTANCE = "rlgl/gateway/distance";
+const CAMERA_DISTANCE = "rlgl/gateway/progress";  // ระยะจากกล้อง (pi_client.py) ถ้ามีในรอบนี้ ใช้แทน ultrasonic
 const VISION = "rlgl/gateway/vision";
 const IMU = "rlgl/wrist/imu";
 export const ROUND_LIMIT_S = 30; // ค่าเริ่มต้นของ game engine (เกม red light)
@@ -138,7 +139,14 @@ export function causeText(round) {
   }
 }
 
-/** ระยะจาก ultrasonic (cm, วัดจากเส้นชัย) -> ระยะที่เดินมาแล้ว */
+/** ระยะถึงเส้นชัยตอนนี้ (cm): ระยะจากกล้องของรอบนี้ก่อน (calibrate = เส้นเริ่ม แล้วอัปเดตตอนไฟแดง)
+ * ยังไม่มีค่อยใช้ ultrasonic */
+export function liveDistanceCm(camera, ultrasonic, roundId) {
+  if (isNumber(camera?.distance_cm) && (!roundId || !camera.round_id || camera.round_id === roundId)) return camera.distance_cm;
+  return isNumber(ultrasonic?.distance_cm) ? ultrasonic.distance_cm : null;
+}
+
+/** ระยะถึงเส้นชัย (cm) -> ระยะที่เดินมาแล้ว */
 export function progress(distanceCm, trackCm) {
   if (!isNumber(distanceCm) || !isNumber(trackCm) || trackCm <= 0) return null;
   const covered = Math.min(trackCm, Math.max(0, trackCm - distanceCm));
@@ -172,6 +180,7 @@ export class Recorder {
     this.changes = []; // [{state, ms}]
     this.endMs = null;
     this.samples = { bpm: [], distance: [], motion: [], gyro: [] };
+    this.cameraDistance = false;  // รอบนี้มีระยะจากกล้องแล้ว: ไม่ใช้ ultrasonic
     this.hitsSeen = [];
     this.lastHits = 0;
     this.bpmRest = null;
@@ -199,7 +208,12 @@ export class Recorder {
       }
     } else if (topic === IMU && playing && isNumber(payload.gyro_rms)) {
       this.samples.gyro.push({ t: this.at(nowMs), v: payload.gyro_rms });
-    } else if (topic === DISTANCE && playing && isNumber(payload.distance_cm)) {
+    } else if (topic === CAMERA_DISTANCE && isNumber(payload.distance_cm) && this.startMs !== null && !this.result
+               && (!payload.round_id || payload.round_id === this.roundId)) {
+      if (!this.cameraDistance) this.samples.distance = [];
+      this.cameraDistance = true;
+      this.samples.distance.push({ t: this.at(nowMs), cm: payload.distance_cm });
+    } else if (topic === DISTANCE && playing && !this.cameraDistance && isNumber(payload.distance_cm)) {
       this.samples.distance.push({ t: this.at(nowMs), cm: payload.distance_cm });
     } else if (topic === VISION && playing && this.lastState === "RED_LIGHT") {
       // การขยับเทียบเกณฑ์: contract = score_ratio, pi_client.py เดิม = score, pi_client.py 28 พ.ย. = motion_score

@@ -5,7 +5,7 @@ import {
   DANCE_PART_LABEL, DANCE_POSES, DANCE_POSE_S, PLAYING, ROUND_LIMIT_S, Recorder, SNIPER_LIMIT_S, SNIPER_LIVES, bpmFresh,
   causeText, clipOffset, clock, controlsFor, countdown, countdownPhase, danceStats, dragProgress, duelOutcome, kcalPerSample,
   miniDrag, miniPose, nearShot, parseDragPose, parseDragTargets, parsePose, parseTargets, partName, partsOf, percent,
-  pointAt, poseLeft, poseMarks, progress, roundLabel, roundLimit,
+  liveDistanceCm, pointAt, poseLeft, poseMarks, progress, roundLabel, roundLimit,
   screenFor, shotMarks, shotStats, whatHappened,
   heartReading,
 } from "./logic.js";
@@ -30,6 +30,7 @@ const T = {
   state: "rlgl/game/state", result: "rlgl/game/result", summary: "rlgl/game/summary", media: "rlgl/game/media",
   mode: "rlgl/game/mode", calibration: "rlgl/game/calibration", heart: "rlgl/wrist/heartrate",
   distance: "rlgl/gateway/distance", vision: "rlgl/gateway/vision", aim: "rlgl/sniper/aim",
+  progress: "rlgl/gateway/progress",
   camera: "rlgl/station/camera", imu: "rlgl/wrist/imu", dance: "rlgl/dance/touch",
 };
 
@@ -765,7 +766,7 @@ function renderPlay() {
   $("#play-limit").textContent = `Round limit ${Math.round(limit)} s`;
 
   if (!trackBuilt) buildTrack();
-  const where = progress(app.latest[T.distance]?.distance_cm, app.config.track_cm);
+  const where = progress(liveDistanceCm(app.latest[T.progress], app.latest[T.distance], state.round_id), app.config.track_cm);
   $("#play-dist").textContent = where ? `${where.covered_m.toFixed(1)} m / ${where.total_m.toFixed(1)} m` : `-- m / ${(app.config.track_cm / 100).toFixed(1)} m`;
   $("#play-pct").textContent = where ? `${Math.round(where.ratio * 100)}%` : "--%";
   const segs = where ? Math.round(where.ratio * 25) : 0;

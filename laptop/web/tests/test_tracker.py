@@ -282,3 +282,21 @@ def test_no_usable_heart_rate_is_still_rejected():
     for est in (0, 30, 200, None, "80"):
         assert t.handle(*heart(0, est)).accepted is False, est
     assert "bpm_estimated" not in feed(t, result())[0][1]
+
+
+def camera_distance(cm, round_id="r1"):
+    return "rlgl/gateway/progress", {"round_id": round_id, "distance_cm": cm, "progress": round(1 - cm / 300, 3),
+                                     "source": "camera"}
+
+
+def test_camera_distance_replaces_ultrasonic_for_the_round():
+    # calibrate = เส้นเริ่ม (300 cm) แล้วกล้องอัปเดตตอนไฟแดง ultrasonic ที่มาทีหลังไม่ทับ
+    out = feed(GameTracker(), state("CALIBRATE"), distance(400), state("COUNTDOWN"), camera_distance(300),
+               state("GREEN_LIGHT"), distance(90), state("RED_LIGHT"), camera_distance(180.0), distance(35),
+               state("GREEN_LIGHT"), distance(20), result())
+    assert out[0][1]["distance_cm"] == 180.0
+
+
+def test_camera_distance_of_another_round_is_ignored():
+    out = feed(GameTracker(), state("GREEN_LIGHT"), camera_distance(50, round_id="old"), distance(210), result())
+    assert out[0][1]["distance_cm"] == 210
