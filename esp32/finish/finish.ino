@@ -4,7 +4,7 @@
  * Board   : ESP32-S3-N16R8 (บอร์ดเดียวกับ wrist)
  * Sensors : เซนเซอร์สัมผัสโลหะ KY-036 ที่เส้นชัย   DO -> GPIO5 (AO -> GPIO4 ไม่ได้ใช้ในโค้ด)
  *           Ultrasonic (ขา SDA/SCL ใช้แบบ GPIO)  ECHO (SDA) -> GPIO6, TRIG (SCL) -> GPIO7
- *           Joystick                             แกน Y -> GPIO1 (ADC1), ปุ่ม SW -> GPIO16
+ *           Joystick                             แกน Y -> GPIO1 (ADC1), แกน X -> GPIO3 (ADC1), ปุ่ม SW -> GPIO16
  *           Servo กล้อง                          สายสีส้ม -> GPIO8
  *                                                เกม 1: หันตามไฟ (ไฟเขียว = หันหนี, ช่วงเตือน/ไฟแดง = หันหา)
  *                                                เกม 2: หมุนตามแกน Y ของจอย
@@ -15,6 +15,8 @@
  *           rlgl/station/button     กดปุ่มจอย 1 ครั้ง = ส่ง 1 ครั้ง {pressed=1}
  *                                   game engine: calibrate / เริ่มเล่น / เกม 1 เปลี่ยนไฟ
  *           rlgl/station/camera     มุม servo ตอนเกม 2 (retain) {pan, tilt, facing}
+ *           rlgl/station/nav        เลื่อนจอย = เลื่อนเลือกปุ่มบนหน้าเว็บ {dir: up/down/left/right}
+ *                                   ส่งตอนดันออกจากกลาง 1 ครั้ง ค้างไว้ส่งซ้ำ (ยกเว้นตอน SNIPER ที่แกน Y หมุน servo)
  *           rlgl/status/finish-01   online/offline (retain + LWT)
  * Subscribe: rlgl/game/state        round_id / state, จับเวลาตั้งแต่เริ่มเล่น, เปิด servo เฉพาะ SNIPER
  *
@@ -27,7 +29,7 @@
  *            SCL = TRIG -> GPIO7, SDA = ECHO -> GPIO6
  *            ถ้าเลี้ยง 5V: ECHO ต้องผ่านตัวแบ่งแรงดัน (1kΩ ต่ออนุกรม, 2kΩ ลง GND) ก่อนเข้า GPIO6
  *            ถ้าเลี้ยง 3.3V ได้: ต่อ VCC 3V3 แล้วต่อ ECHO ตรงได้
- *   Joystick VCC -> 3V3, GND -> GND, VRy -> GPIO1, SW -> GPIO16 (VRx ไม่ใช้)
+ *   Joystick VCC -> 3V3, GND -> GND, VRy -> GPIO1, VRx -> GPIO3, SW -> GPIO16
  *            ห้ามต่อแกนเข้า GPIO11-20 (ADC2) เพราะใช้ analogRead ไม่ได้ตอนเปิด Wi-Fi
  *   Servo    น้ำตาล/ดำ -> GND, แดง -> 5V (VBUS หรือแหล่งจ่ายแยก, GND ร่วมกับ ESP), ส้ม -> GPIO8
  *
@@ -67,6 +69,7 @@ const int PIN_ECHO     = 6;    // ultrasonic ขา SDA = ECHO
 const int PIN_TRIG     = 7;    // ultrasonic ขา SCL = TRIG
 const int PIN_SERVO    = 8;    // servo สายสีส้ม
 const int PIN_JOY_Y    = 15;    // joystick แกน Y: ต้องเป็นขา ADC1 (GPIO1-10) ย้ายสายจาก GPIO15 มาที่นี่
+const int PIN_JOY_X    = 3;    // joystick แกน X (ADC1) ใช้เลื่อนซ้าย/ขวาบนหน้าเว็บ
 const int PIN_JOY_SW   = 16;   // joystick ปุ่มกด (กด = LOW)
 #ifdef RGB_BUILTIN
 const int PIN_LED = RGB_BUILTIN;
@@ -85,6 +88,14 @@ const float DIST_MAX_CM = 400.0;
 const uint32_t BUTTON_DEBOUNCE_MS = 300; // ignore repeated joystick button presses
 const int  JOY_DEADZONE   = 300;         // ค่าห่างจากตรงกลางน้อยกว่านี้ = ปล่อยมือ (0-4095)
 const bool JOY_INVERT     = false;       // true = ดันขึ้นแล้วหมุนกลับทาง
+// เลื่อนเลือกปุ่มบนหน้าเว็บ (rlgl/station/nav): ดันแล้วทิศกลับ ให้สลับค่าข้างล่าง (ดูใน Serial Monitor: [JOY] nav ...)
+const int  NAV_PUSH       = 1300;        // ดันห่างจากกลางเกินนี้ = เลื่อน 1 ช่อง (0-2048)
+const int  NAV_RELEASE    = 700;         // กลับมาใกล้กลางกว่านี้ = ปล่อยแล้ว (ดันใหม่ได้)
+const uint32_t NAV_REPEAT_FIRST_MS = 450; // ดันค้าง: รอเท่านี้ก่อนเลื่อนซ้ำ
+const uint32_t NAV_REPEAT_MS       = 220; // แล้วเลื่อนซ้ำทุก ๆ เท่านี้
+const bool NAV_INVERT_X   = false;       // true = ซ้าย/ขวากลับด้าน
+const bool NAV_INVERT_Y   = false;       // true = ขึ้น/ลงกลับด้าน
+const bool NAV_SWAP_XY    = false;       // true = ติดจอยหมุน 90° (ขึ้นลงกลายเป็นซ้ายขวา)
 // Continuous-rotation servo command values calibrated on this unit.
 // These values are pulse widths in microseconds, not positional angles.
 // If the calibration numbers were angle-style values (92/100/80), convert
@@ -123,6 +134,7 @@ char TOPIC_DIST[48], TOPIC_FINISH[48], TOPIC_STATUS[48];
 const char* TOPIC_STATE  = "rlgl/game/state";
 const char* TOPIC_BUTTON = "rlgl/station/button";
 const char* TOPIC_CAMERA = "rlgl/station/camera";
+const char* TOPIC_NAV    = "rlgl/station/nav";
 char MSG_ONLINE[80], MSG_OFFLINE[80];
 
 // ---- game state (จาก rlgl/game/state) ----
@@ -164,6 +176,9 @@ int      pendingN = 0;
 bool     swPrev = HIGH;
 uint32_t lastSwMs = 0, buttonSeq = 0;
 int      joyCenter = 2048;      // วัดตอนเปิดเครื่อง (ปล่อยจอยไว้ตรงกลาง)
+int      joyCenterX = 2048;     // แกน X ตรงกลาง (วัดตอนเปิดเครื่องเหมือนกัน)
+const char* navHeld = nullptr;  // ทิศที่กำลังดันค้าง (nullptr = ปล่อยอยู่)
+uint32_t navNextMs = 0, lastNavReadMs = 0, navSeq = 0;
 int      servoAngle = 0, lastPubAngle = -1; // estimated pan, 0=player, SERVO_TRAVEL_DEG=away
 float    servoPos = SERVO_HOME_POS;
 int      servoCommand = SERVO_STOP_US;
@@ -446,6 +461,44 @@ void handleJoystickButton(uint32_t nowMs) {
   swPrev = sw;
 }
 
+// =============================================================
+//  เลื่อนจอย = เลื่อนเลือกปุ่มบนหน้าเว็บ (หน้าเว็บตัดสินเองว่าหน้าไหนใช้ ระหว่างเกมไม่สน)
+// =============================================================
+void publishNav(const char* dir, uint32_t nowMs, int dx, int dy) {
+#if DEBUG_SERIAL
+  Serial.printf("[JOY] nav %s (dx=%d dy=%d)\n", dir, dx, dy);
+#endif
+  if (!mqtt.connected()) return;
+  char ts[24], msg[160];
+  formatTsAt(nowMs, ts, sizeof ts);
+  snprintf(msg, sizeof msg, "{\"device_id\":\"%s\",\"seq\":%lu,\"ts\":%s,\"dir\":\"%s\"}",
+           DEVICE_ID, (unsigned long)++navSeq, ts, dir);
+  mqtt.publish(TOPIC_NAV, msg);
+}
+
+void handleJoystickNav(uint32_t nowMs) {
+  if (stateIs("SNIPER")) { navHeld = nullptr; return; }   // SNIPER: แกน Y ใช้หมุน servo
+  if (nowMs - lastNavReadMs < 20) return;
+  lastNavReadMs = nowMs;
+  int dx = analogRead(PIN_JOY_X) - joyCenterX;
+  int dy = analogRead(PIN_JOY_Y) - joyCenter;
+  if (NAV_SWAP_XY) { int t = dx; dx = dy; dy = t; }
+  if (NAV_INVERT_X) dx = -dx;
+  if (NAV_INVERT_Y) dy = -dy;
+  int mag = max(abs(dx), abs(dy));
+  if (mag < NAV_RELEASE) { navHeld = nullptr; return; }
+  if (mag < NAV_PUSH) return;                       // ระหว่างกลางกับเกณฑ์: ไม่ทำอะไร (กันสั่น)
+  const char* dir = abs(dx) > abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+  if (navHeld == nullptr || strcmp(navHeld, dir) != 0) {  // ดันใหม่ / เปลี่ยนทิศ: เลื่อนทันที
+    navHeld = dir;
+    navNextMs = nowMs + NAV_REPEAT_FIRST_MS;
+    publishNav(dir, nowMs, dx, dy);
+  } else if (nowMs >= navNextMs) {                  // ดันค้าง: เลื่อนซ้ำ
+    navNextMs = nowMs + NAV_REPEAT_MS;
+    publishNav(dir, nowMs, dx, dy);
+  }
+}
+
 void publishCamera(uint32_t nowMs, bool force) {
   if (!mqtt.connected()) return;
   if (!force && (servoAngle == lastPubAngle || nowMs - lastCameraPubMs < CAMERA_PUB_MS)) return;
@@ -662,10 +715,11 @@ void setup() {
   // Joystick button and Y axis setup; leave joystick centered during startup.
   pinMode(PIN_JOY_SW, INPUT_PULLUP);
   analogReadResolution(12);
-  long sum = 0;
-  for (int i = 0; i < 32; i++) { sum += analogRead(PIN_JOY_Y); delay(2); }
+  long sum = 0, sumX = 0;
+  for (int i = 0; i < 32; i++) { sum += analogRead(PIN_JOY_Y); sumX += analogRead(PIN_JOY_X); delay(2); }
   joyCenter = sum / 32;
-  Serial.printf("[JOY] center Y = %d\n", joyCenter);
+  joyCenterX = sumX / 32;
+  Serial.printf("[JOY] center Y = %d, X = %d\n", joyCenter, joyCenterX);
 
   // Servo
   ESP32PWM::allocateTimer(0);
@@ -715,6 +769,7 @@ void loop() {
   handleUltrasonic(nowMs);   // ไม่ block: ยิงคลื่นแล้วรอผลจาก interrupt
   handleTouch();             // เวลาแตะถูกจดใน interrupt แล้ว
   handleJoystickButton(nowMs);
+  handleJoystickNav(nowMs);
   handleServo(nowMs);
   publishDistance(nowMs);
   handleNetwork();

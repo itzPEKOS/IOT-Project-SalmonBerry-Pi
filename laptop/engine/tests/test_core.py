@@ -166,12 +166,28 @@ def test_round_ids_never_repeat_even_when_rounds_start_in_the_same_second():
     assert second > first
 
 
-def test_the_station_button_and_the_web_command_start_a_round():
-    for topic, body in ((BUTTON, {"pressed": 1}), (CMD, {"cmd": "start"})):
-        engine, _, out = make()
+def test_the_web_command_starts_a_round_and_the_station_button_does_with_button_starts():
+    for topic, body, cfg in ((CMD, {"cmd": "start"}, {}), (BUTTON, {"pressed": 1}, {"button_in_menus": True})):
+        engine, _, out = make(**cfg)
         ready(engine)
         engine.message(topic, body)
         assert engine.state == "CALIBRATE", topic
+
+
+def test_the_station_button_on_menu_screens_is_left_to_the_web():
+    # หน้าเมนู / หน้าผล: ปุ่มจอย = กดปุ่มที่ไฮไลต์บนหน้าเว็บ (หน้าเว็บส่ง start เองถ้าเลือก START / PLAY AGAIN)
+    engine, clock, out = make()
+    ready(engine)
+    engine.message(BUTTON, {"pressed": 1})
+    assert engine.state == "IDLE"
+    engine.command("start")
+    assert engine.state == "CALIBRATE"
+    run(engine, clock, 5.05)
+    engine.message(BUTTON, {"pressed": 1})  # READY: ปุ่มจอย = START เหมือนเดิม
+    assert engine.state == "COUNTDOWN"
+    engine.command("abort")
+    engine.message(BUTTON, {"pressed": 1})
+    assert engine.state in ("GAME_OVER", "IDLE") and engine.state != "CALIBRATE"
 
 
 def test_start_is_ignored_while_calibrating_or_counting_down():

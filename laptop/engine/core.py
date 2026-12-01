@@ -226,6 +226,9 @@ class Config:
     imu_grace_s: float = 0.3         # ไม่นับค่าข้อมือช่วงแรกของไฟแดง (ค่าที่วัดตอนหันกล้องอาจมาถึงช้า)
     lives: int = 3
     lock_limit_s: float = 0.5        # sniper: อยู่ในกรอบครบเท่านี้ = lock (engine ตัดสินเอง ไม่ใช้ lock_limit_s ที่ Pi ส่งมา)
+    # ปุ่ม joystick ตอนอยู่หน้าเมนู (IDLE / หน้าผล WIN, GAME_OVER): False = ไม่ทำอะไร ให้หน้าเว็บใช้เป็นปุ่มเลือก
+    # (เลื่อนจอยเลือกเกม / ระดับ / PLAY AGAIN แล้วกด) True = แบบเดิม กดแล้วเริ่มรอบใหม่เลย
+    button_in_menus: bool = False
     sniper_fire: bool = True         # sniper: True = lock ครบแล้วคนคุมต้องกดปุ่มยิง, False = โดนเองทันทีที่ lock ครบ
     fire_cooldown_s: float = 0.5     # sniper: ยิงสองนัดต้องห่างกันอย่างน้อยเท่านี้ (กดรัวไม่ได้)
     aim_fresh_s: float = 0.5         # sniper: ใช้ข้อมูลเล็งจาก Pi ที่ใหม่กว่านี้เท่านั้นตอนตัดสินว่ายิงโดนไหม
@@ -359,7 +362,9 @@ class Engine:
             if self.state in ("IDLE", "WIN", "GAME_OVER", "CALIBRATE_FAILED"):
                 self._send_state()  # หน้าเว็บเห็นระดับ / เพลงที่เลือกทันที
         elif topic == BUTTON:
-            if payload.get("pressed"):
+            # หน้าเมนูให้หน้าเว็บเป็นคนใช้ปุ่ม (กดปุ่มที่ไฮไลต์อยู่) ระหว่างเกมปุ่มคุมเกมเหมือนเดิม
+            menu = self.state in ("IDLE", "WIN", "GAME_OVER")
+            if payload.get("pressed") and (self.c.button_in_menus or not menu):
                 self.command("start")
         elif topic == CMD:
             if payload.get("cmd") in ("start", "abort", "touch", "green", "red", "fire"):

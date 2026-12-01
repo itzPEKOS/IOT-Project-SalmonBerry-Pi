@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  clock, countdown, screenFor, causeText, partName, progress, bpmFresh, Recorder, whatHappened, roundLabel, liveDistanceCm,
+  clock, countdown, screenFor, causeText, partName, progress, bpmFresh, Recorder, whatHappened, roundLabel, liveDistanceCm, pickNext,
   countdownPhase, roundLimit, controlsFor, duelOutcome, shotStats, shotMarks, clipOffset, nearShot, percent,
   SNIPER_LIMIT_S, heartReading,
 } from "../../frontend/js/logic.js";
@@ -577,4 +577,18 @@ test("heart rate falls back to the estimate and says so", () => {
   assert.deepEqual(t.bpm, [{ t: 0.5, v: 96 }]);
   assert.equal(t.bpm_rest, 70);
   assert.equal(t.bpm_estimated, true);
+});
+
+test("joystick moves to the nearest button in that direction", () => {
+  const box = (left, top, width = 100, height = 50) => ({ left, top, width, height });
+  // ┌game A┐ ┌game B┐
+  // ┌game C┐
+  // ┌──── NEXT ────────┐
+  const rects = [box(0, 0), box(120, 0), box(0, 70), box(0, 140, 220, 40)];
+  assert.equal(pickNext(rects[0], rects, "right"), 1);
+  assert.equal(pickNext(rects[0], rects, "down"), 2);
+  assert.equal(pickNext(rects[1], rects, "down"), 2 + 1);  // ใต้ B ตรง ๆ คือปุ่มยาว ไม่ใช่ C ที่เยื้อง
+  assert.equal(pickNext(rects[2], rects, "up"), 0);
+  assert.equal(pickNext(rects[0], rects, "left"), -1);     // ไม่มีอะไรทางซ้าย: อยู่ที่เดิม
+  assert.equal(pickNext(rects[3], rects, "up"), 2);
 });

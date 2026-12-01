@@ -76,6 +76,9 @@ def parse_args(env):
     p.add_argument("--lock-limit", type=float, default=0.5, help="sniper: อยู่ในกรอบกี่วินาทีถึงจะ lock ยิงโดนได้")
     p.add_argument("--auto-fire", action="store_true",
                    help="sniper: โดนเองเมื่อลำตัวอยู่ในกรอบครบเวลา ไม่ต้องกดปุ่มยิง (แบบเดิม)")
+    p.add_argument("--button-starts", action="store_true",
+                   help="ปุ่ม joystick ตอนอยู่หน้าเมนู / หน้าผล = เริ่มรอบใหม่ทันที (แบบเดิม) "
+                        "ปกติหน้าเว็บใช้ปุ่มนี้กดปุ่มที่เลื่อนจอยไปเลือกไว้")
     p.add_argument("--dance-poses", type=int, default=16, help="JUST DANCE: จำนวนท่าต่อรอบ")
     p.add_argument("--dance-pose", type=float, default=3.0,
                    help="JUST DANCE แบบไม่ตรงจังหวะเพลง: วินาทีที่ให้แตะเป้าให้ครบต่อท่า")
@@ -123,7 +126,7 @@ class Runner:
                         sensors=() if args.skip_checks else args.sensors,
                         require=() if args.skip_checks else Config.require,
                         lights="auto" if args.auto_lights else "button",
-                        sniper_fire=not args.auto_fire,
+                        sniper_fire=not args.auto_fire, button_in_menus=args.button_starts,
                         dance_poses=max(1, args.dance_poses), dance_pose_s=args.dance_pose,
                         **self.song_settings(args),
                         judge=("camera",) if args.camera_only else Config.judge)

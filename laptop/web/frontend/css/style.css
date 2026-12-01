@@ -741,3 +741,9 @@ table.history td.cause.lose { color: var(--red); }
 .level-card.active .lv-dots i.off { background: none; border-color: var(--border-light); opacity: 1; }
 #lb-levels { margin-left: 12px; }
 @media (max-width: 900px) { .level-picker { grid-template-columns: 1fr; } }
+
+/* joystick: ปุ่มที่เลือกอยู่ (เลื่อนจอยที่สถานี / ลูกศรบนคีย์บอร์ด) */
+.joy-focus { outline: 4px solid var(--yellow) !important; outline-offset: 5px; position: relative;
+  box-shadow: 0 0 0 9px rgba(243, 195, 60, .25), 0 0 26px rgba(243, 195, 60, .55) !important;
+  animation: joy-pulse 1s steps(2, end) infinite; }
+@keyframes joy-pulse { 50% { outline-color: var(--text); } }

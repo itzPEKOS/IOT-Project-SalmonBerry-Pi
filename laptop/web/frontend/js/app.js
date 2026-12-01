@@ -5,7 +5,7 @@ import {
   DANCE_PART_LABEL, DANCE_POSES, DANCE_POSE_S, PLAYING, ROUND_LIMIT_S, Recorder, SNIPER_LIMIT_S, SNIPER_LIVES, bpmFresh,
   causeText, clipOffset, clock, controlsFor, countdown, countdownPhase, danceStats, dragProgress, duelOutcome, kcalPerSample,
   miniDrag, miniPose, nearShot, parseDragPose, parseDragTargets, parsePose, parseTargets, partName, partsOf, percent,
-  liveDistanceCm, pointAt, poseLeft, poseMarks, progress, roundLabel, roundLimit,
+  liveDistanceCm, pickNext, pointAt, poseLeft, poseMarks, progress, roundLabel, roundLimit,
   screenFor, shotMarks, shotStats, whatHappened,
   heartReading,
 } from "./logic.js";
@@ -30,7 +30,7 @@ const T = {
   state: "rlgl/game/state", result: "rlgl/game/result", summary: "rlgl/game/summary", media: "rlgl/game/media",
   mode: "rlgl/game/mode", calibration: "rlgl/game/calibration", heart: "rlgl/wrist/heartrate",
   distance: "rlgl/gateway/distance", vision: "rlgl/gateway/vision", aim: "rlgl/sniper/aim",
-  progress: "rlgl/gateway/progress",
+  progress: "rlgl/gateway/progress", nav: "rlgl/station/nav", button: "rlgl/station/button",
   camera: "rlgl/station/camera", imu: "rlgl/wrist/imu", dance: "rlgl/dance/touch",
 };
 
@@ -180,6 +180,8 @@ function soundFor(before, payload) {
 }
 
 function onMessage(topic, payload, now) {
+  if (topic === T.nav && payload.dir) joyNav(payload.dir);
+  if (topic === T.button && payload.pressed) joyPress();
   const before = app.latest[T.state];
   if (topic === T.state) soundFor(before, payload);
   if (topic === T.state && before?.round_id !== payload.round_id) {
@@ -254,6 +256,81 @@ function render() {
   if (app.tab === "live") renderLive();
   sound.apply(musicFor({ tab: app.tab, screen: app.screen, state: state?.state, song: state?.song }));
   renderSoundButton();
+  renderJoy();
+}
+
+// ---------------------------------------------------------------- joystick บนหน้าเว็บ
+// เลื่อนจอย (rlgl/station/nav จาก ESP เส้นชัย) = เลื่อนไฮไลต์ไปปุ่มถัดไปตามทิศ, กดปุ่มจอย = กดปุ่มที่ไฮไลต์
+// ใช้เฉพาะจอผู้เล่น หน้าเลือกเกม และหน้าผล ระหว่างเกม (calibrate → จบรอบ) ปุ่มจอยคุมเกมผ่าน game engine เหมือนเดิม
+// ลูกศร / Enter บนคีย์บอร์ดใช้แทนจอยได้ (ไว้ลองตอนไม่มีจอย)
+const JOY_SCREENS = ["setup", "result", "duel", "dres"];
+const JOY_SKIP = "#res-board, #dr-board";  // ไปแท็บ scoreboard แล้วจอยใช้ต่อไม่ได้: ใช้เมาส์
+const JOY_ATTRS = ["mode", "level", "name", "role"];
+const joy = { key: null, shown: false, screen: null };
+
+function joyScope() {
+  if (ROLE !== "display") return null;
+  if (!$("#video-modal").hidden) return $("#video-modal");
+  if (app.tab !== "live" || !JOY_SCREENS.includes(app.screen)) return null;
+  return $(`#v-${app.screen}`);
+}
+
+function joyItems(scope) {
+  return [...scope.querySelectorAll("button, input")]
+    .filter((el) => !el.disabled && !el.matches(JOY_SKIP) && el.offsetParent !== null);
+}
+
+function joyKey(el) {
+  if (el.id) return `#${el.id}`;
+  const attr = JOY_ATTRS.find((a) => el.dataset[a] !== undefined);
+  return attr ? `${el.tagName}[data-${attr}="${el.dataset[attr]}"]` : el.textContent.trim();
+}
+
+function joyDefault(items) {
+  // หน้าเลือกเกม: เกมที่เลือกอยู่ · หน้าผล / วิดีโอ: ปุ่มหลัก (PLAY AGAIN / CLOSE)
+  return items.find((el) => el.matches(".game-card.active")) ?? items.find((el) => el.matches(".primary")) ?? items[0] ?? null;
+}
+
+function joyTarget(scope) {
+  const items = joyItems(scope);
+  if (joy.screen !== scope.id) { joy.screen = scope.id; joy.key = null; }  // เปลี่ยนหน้า: เริ่มที่ปุ่มหลักของหน้านั้น
+  const cur = items.find((el) => joyKey(el) === joy.key) ?? joyDefault(items);
+  if (cur) joy.key = joyKey(cur);
+  return { items, cur };
+}
+
+function joyNav(dir) {
+  const scope = joyScope();
+  if (!scope) return;
+  const { items, cur } = joyTarget(scope);
+  if (!cur) return;
+  if (joy.shown) {
+    const at = cur.getBoundingClientRect();
+    const others = items.filter((el) => el !== cur);
+    const next = others[pickNext(at, others.map((el) => el.getBoundingClientRect()), dir)];
+    if (next) joy.key = joyKey(next);
+  }
+  joy.shown = true;  // ดันครั้งแรก: แค่โชว์ว่าเลือกอะไรอยู่
+  renderJoy(true);
+}
+
+function joyPress() {
+  const scope = joyScope();
+  if (!scope) return;
+  const { cur } = joyTarget(scope);
+  if (!cur) return;
+  if (!joy.shown) { joy.shown = true; renderJoy(true); return; }  // กดครั้งแรก: โชว์ไฮไลต์ก่อน ไม่กดมั่ว
+  if (cur.tagName === "INPUT") cur.focus(); else cur.click();
+  schedule();
+}
+
+function renderJoy(scroll = false) {
+  const scope = joyScope();
+  const cur = scope && joy.shown ? joyTarget(scope).cur : null;
+  for (const el of $$(".joy-focus")) if (el !== cur) el.classList.remove("joy-focus");
+  if (!cur) return;
+  cur.classList.add("joy-focus");
+  if (scroll) cur.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 function renderSoundButton() {
@@ -1854,6 +1931,15 @@ function bindEvents() {
   $("#res-replay").addEventListener("click", () => openVideo($("#res-replay").dataset.url));
   $("#tl-replay").addEventListener("click", () => openVideo($("#res-replay").dataset.url));
   $("#modal-close").addEventListener("click", closeVideo);
+  // ใช้เมาส์ / จอสัมผัส: ซ่อนไฮไลต์ของจอย · ลูกศร + Enter บนคีย์บอร์ด = จอย (ตอนไม่ได้พิมพ์อยู่)
+  document.addEventListener("pointerdown", () => { if (joy.shown) { joy.shown = false; renderJoy(); } });
+  document.addEventListener("keydown", (e) => {
+    const dir = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" }[e.key];
+    if (e.target.closest("input, textarea") || !joyScope() || (!dir && e.key !== "Enter")) return;
+    if (e.key === "Enter" && e.target.closest("button")) return;  // เบราว์เซอร์กดปุ่มที่ focus อยู่ให้เองแล้ว
+    e.preventDefault();
+    if (dir) joyNav(dir); else joyPress();
+  });
   $("#video-modal").addEventListener("click", (e) => { if (e.target.id === "video-modal") closeVideo(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#video-modal").hidden) closeVideo(); });
   // ปุ่ม SPACE = ปุ่มหลัก (START / สลับไฟ) ยกเว้นตอนพิมพ์ในช่องข้อความ

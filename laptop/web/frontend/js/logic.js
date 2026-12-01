@@ -568,3 +568,22 @@ export function poseLeft(state, receivedMs, nowMs) {
   if (!state || state.phase !== "pose" || !isNumber(state.pose_left_s)) return 0;
   return Math.max(0, state.pose_left_s - (nowMs - receivedMs) / 1000);
 }
+
+/** joystick เลื่อนเลือกปุ่ม: จาก from (กรอบปุ่มที่เลือกอยู่) ไปปุ่มที่ใกล้ที่สุดในทิศ dir
+ * rects = กรอบของปุ่มทั้งหมด {left, top, width, height} คืน index ใน rects หรือ -1 ถ้าทิศนั้นไม่มีปุ่ม
+ * คะแนน = ระยะตามทิศ + ระยะเยื้องข้าง × 2 (ชอบปุ่มที่อยู่ตรงแนวมากกว่าปุ่มที่ใกล้แต่เยื้อง) */
+export function pickNext(from, rects, dir) {
+  const mid = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const c = mid(from);
+  let best = -1, bestScore = Infinity;
+  rects.forEach((r, i) => {
+    const p = mid(r);
+    const dx = p.x - c.x, dy = p.y - c.y;
+    const along = { left: -dx, right: dx, up: -dy, down: dy }[dir];
+    if (!(along > 4)) return;
+    const across = dir === "left" || dir === "right" ? Math.abs(dy) : Math.abs(dx);
+    const score = along + across * 2;
+    if (score < bestScore) { best = i; bestScore = score; }
+  });
+  return best;
+}
